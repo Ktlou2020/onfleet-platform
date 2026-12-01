@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
-import MobileOnboardingPrompt from './components/MobileOnboardingPrompt';
+import OnboardingPrompt from './components/OnboardingPrompt';
 import OfflineBanner from './components/OfflineBanner';
 import AnalyticsTracker from './analytics';
 import { canViewFleetSection, getDefaultFleetRoute, isAdminPortalRole } from './pages/fleet/access';
@@ -301,7 +301,7 @@ export default function App() {
           </Route>
         </Routes>
       </Suspense>
-      <MobileOnboardingPrompt />
+      <OnboardingPrompt />
     </AuthProvider>
   );
 }

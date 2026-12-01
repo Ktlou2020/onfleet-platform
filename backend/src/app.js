@@ -109,8 +109,8 @@ function injectShareMeta(template, meta) {
 function injectBrandHead(html) {
   if (isDefault) return html;
   return String(html || '')
-    .replace(/<link rel="icon"[^>]*>/i, `<link rel="icon" type="image/png" href="${escapeHtml(brand.icon)}" />`)
-    .replace(/<link rel="apple-touch-icon"[^>]*>/i, `<link rel="apple-touch-icon" href="${escapeHtml(brand.icon180 || brand.icon)}" />`)
+    .replace(/<link rel="icon"[^>]*>/i, `<link rel="icon" type="image/png" href="${escapeHtml(brand.appIcons.any192)}" />`)
+    .replace(/<link rel="apple-touch-icon"[^>]*>/i, `<link rel="apple-touch-icon" href="${escapeHtml(brand.appIcons.appleTouch)}" />`)
     .replace(/<meta name="apple-mobile-web-app-title" content="[^"]*"\s*\/>/i, `<meta name="apple-mobile-web-app-title" content="${escapeHtml(brand.name)}" />`)
     .replace(/<meta name="theme-color" content="[^"]*"\s*\/>/i, `<meta name="theme-color" content="${escapeHtml(brand.themeColor)}" />`)
     // Carried in the page rather than fetched, so the first paint already has

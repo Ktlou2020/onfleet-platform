@@ -33,7 +33,10 @@ export function downloadCsv(filename, headers, rows) {
   // The BOM is what makes Excel read the file as UTF-8. Without it a rider
   // named Müller or Sibhóngo arrives mangled on a Windows desktop, which is
   // where these files are opened.
-  const blob = new Blob([`﻿${body}`], { type: 'text/csv;charset=utf-8' });
+  // Written as an escape rather than the character itself: a bare U+FEFF is
+  // invisible in every editor and diff it passes through, and lint refuses it
+  // for that reason. The bytes Excel receives are the same either way.
+  const blob = new Blob([`\uFEFF${body}`], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

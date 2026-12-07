@@ -600,7 +600,12 @@ export default function Tracking({ readOnly = false }) {
     try {
       const { data: devs } = await api.get('/tracking/devices');
       setDevices(devs);
-    } catch { /* silent */ }
+    } catch (err) {
+      // On 503 / timeout preserve existing device list so the page doesn't go blank
+      if (err?.response?.status !== 503 && err?.code !== 'ECONNABORTED') {
+        setDevices([]);
+      }
+    }
   }, []);
 
   const loadMapDevices = useCallback(async () => {

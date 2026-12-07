@@ -162,7 +162,8 @@ async function pgQueryWithRetry(sql, params, retries = 2) {
     try {
       return await pgDb.query(sql, params);
     } catch (err) {
-      if (i === retries) throw err;
+      // Pool timeout means all connections are busy — retrying immediately won't help
+      if (i === retries || /timeout.*connect|connection.*timeout/i.test(err.message)) throw err;
       await new Promise(r => setTimeout(r, 500 * (i + 1)));
     }
   }

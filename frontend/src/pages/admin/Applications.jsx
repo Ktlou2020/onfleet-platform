@@ -19,7 +19,9 @@ function riderOptionLabel(rider) {
 export default function AdminApplications() {
   const [params, setParams] = useSearchParams();
   const status = params.get('status') || '';
+  const orgId = params.get('org_id') || '';
   const [list, setList] = useState(null);
+  const [orgs, setOrgs] = useState([]);
   const [riders, setRiders] = useState([]);
   const [bikes, setBikes] = useState([]);
   const [showCreate, setShowCreate] = useState(false);
@@ -35,13 +37,19 @@ export default function AdminApplications() {
   const [bikeSearch, setBikeSearch] = useState('');
   const [form, setForm] = useState({ user_id: '', preferred_bike_id: '', payout_preference: 'eft' });
 
-  const load = () => api.get('/applications', { params: status ? { status } : {} }).then((response) => setList(response.data.applications));
-  useEffect(() => { load(); }, [status]);
+  const load = () => {
+    const p = {};
+    if (status) p.status = status;
+    if (orgId) p.org_id = orgId;
+    return api.get('/applications', { params: p }).then((response) => setList(response.data.applications));
+  };
+  useEffect(() => { load(); }, [status, orgId]);
   useEffect(() => {
     api.get('/admin/users', { params: { role: 'rider' } }).then((response) => setRiders(response.data.users || []));
     api.get('/bikes/catalog').then((response) => setBikes(response.data.bikes || []));
+    api.get('/admin/organizations').then((response) => setOrgs(response.data || []));
   }, []);
-  useEffect(() => { setPage(1); }, [search, status]);
+  useEffect(() => { setPage(1); }, [search, status, orgId]);
   useEffect(() => {
     setSelectedIds((current) => current.filter((id) => (list || []).some((application) => application.id === id && canReview(application))));
   }, [list]);
@@ -215,10 +223,26 @@ export default function AdminApplications() {
         <SearchInput value={search} onChange={setSearch} placeholder="Search rider, phone, bike, registration, status" style={{ flex: '1 1 320px', maxWidth: 420 }} />
         <div className="muted text-sm">{selectedIds.length} selected · {filtered.length} matching applications</div>
       </div>
-      <div className="row mb-4" style={{ flexWrap: 'wrap' }}>
+      <div className="row mb-4" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
         {['', 'submitted', 'under_review', 'approved', 'rejected'].map((value) => (
-          <button key={value} onClick={() => setParams(value ? { status: value } : {})} className={`btn btn-sm ${status === value ? '' : 'btn-secondary'}`}>{value || 'All'}</button>
+          <button
+            key={value}
+            onClick={() => setParams(value ? { status: value, ...(orgId ? { org_id: orgId } : {}) } : (orgId ? { org_id: orgId } : {}))}
+            className={`btn btn-sm ${status === value ? '' : 'btn-secondary'}`}
+          >
+            {value || 'All'}
+          </button>
         ))}
+        <select
+          value={orgId}
+          onChange={(e) => setParams({ ...(status ? { status } : {}), ...(e.target.value ? { org_id: e.target.value } : {}) })}
+          className="btn btn-sm btn-secondary"
+          style={{ fontFamily: 'inherit', cursor: 'pointer' }}
+        >
+          <option value="">All orgs</option>
+          <option value="none">No org (individual)</option>
+          {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+        </select>
       </div>
 
       <div className="card" style={{ padding: 0 }}>

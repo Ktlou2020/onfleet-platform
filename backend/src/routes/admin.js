@@ -459,6 +459,11 @@ const FLEET_PLAN_ENTITLEMENTS = {
   enterprise: { status: 'active',   max_bikes: 999, max_admin_users: 50 }
 };
 
+router.get('/organizations', authRequired, adminOnly, (req, res) => {
+  const orgs = db.prepare('SELECT id, name FROM organizations ORDER BY name ASC').all();
+  res.json(orgs);
+});
+
 router.post('/organizations/:id/plan', superadminOnly, (req, res) => {
   const orgId = Number(req.params.id);
   if (!Number.isInteger(orgId) || orgId <= 0) return res.status(400).json({ error: 'Invalid organization id' });

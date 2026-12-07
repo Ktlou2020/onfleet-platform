@@ -334,11 +334,18 @@ router.get('/mine', authRequired, (req, res) => {
 
 router.get('/', authRequired, adminOnly, (req, res) => {
   const status = req.query.status;
+  const orgId = req.query.org_id;
   const where = ['1=1'];
   const values = [];
   if (status) {
     where.push('a.status = ?');
     values.push(status);
+  }
+  if (orgId === 'none') {
+    where.push('u.organization_id IS NULL');
+  } else if (orgId) {
+    where.push('u.organization_id = ?');
+    values.push(Number(orgId));
   }
   const sql = `SELECT a.*, u.full_name, u.email, u.phone, u.avatar_url, b.make, b.model, b.registration, b.image_url,
       (SELECT COUNT(*) FROM application_documents d WHERE d.application_id = a.id) AS document_count,

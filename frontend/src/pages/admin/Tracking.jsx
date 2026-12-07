@@ -9,7 +9,7 @@ import {
   Shield, Bell, Route, BellOff, Pencil, Settings, Mail, Users, Moon,
   Battery, BatteryLow, BatteryMedium, BatteryFull, BatteryCharging,
   Signal, SignalZero, SignalLow, SignalMedium, SignalHigh, Satellite,
-  Play, Pause, SkipBack, ChevronsRight,
+  Play, Pause, SkipBack, ChevronsRight, Download,
 } from 'lucide-react';
 import api from '../../api';
 import toast from 'react-hot-toast';
@@ -474,6 +474,34 @@ function parseCommandResponse(command, raw) {
   }
 
   return null; // fall back to raw monospace display
+}
+
+function downloadGeofencesCsv(geofences) {
+  const headers = ['ID', 'Name', 'Zone Type', 'Active', 'Lat', 'Lng', 'Radius (m)', 'Polygon Coords', 'Bike Registration', 'Created At'];
+  const escape = (v) => {
+    const s = v == null ? '' : String(v);
+    return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const rows = geofences.map(gf => [
+    gf.id,
+    gf.name,
+    gf.zone_type || '',
+    gf.active ? 'Yes' : 'No',
+    gf.lat ?? '',
+    gf.lng ?? '',
+    gf.radius_m ?? '',
+    gf.polygon_coords ? JSON.stringify(gf.polygon_coords) : '',
+    gf.bike_registration || '',
+    gf.created_at || '',
+  ].map(escape).join(','));
+  const csv = [headers.map(escape).join(','), ...rows].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `geofences-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export default function Tracking({ readOnly = false }) {
@@ -1466,6 +1494,7 @@ export default function Tracking({ readOnly = false }) {
           <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--border)', background: 'var(--surface-2)', display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ fontSize: 11, color: 'var(--muted)', flex: 1 }}>{geofences.length} geofence{geofences.length !== 1 ? 's' : ''}</span>
             <button className="btn btn-sm btn-secondary" onClick={loadGeofences}><RefreshCw size={11} /></button>
+            <button className="btn btn-sm btn-secondary" onClick={() => downloadGeofencesCsv(geofences)} disabled={geofences.length === 0} title="Download CSV"><Download size={11} /></button>
             {!readOnly && <button className="btn btn-sm btn-primary" onClick={() => setShowGeoForm(true)}><Plus size={11} /> Add</button>}
           </div>
           <div style={{ flex: 1, overflowY: 'auto' }}>

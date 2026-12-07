@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const api = axios.create({ baseURL: '/api' });
+const api = axios.create({ baseURL: '/api', timeout: 20000 });
 
 api.interceptors.request.use((cfg) => {
   const token = sessionStorage.getItem('of_imp_token') || localStorage.getItem('of_token');

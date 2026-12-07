@@ -598,11 +598,14 @@ export default function Tracking({ readOnly = false }) {
 
   const loadDevices = useCallback(async () => {
     try {
-      const [{ data: devs }, { data: map }] = await Promise.all([
-        api.get('/tracking/devices'),
-        api.get('/tracking/map'),
-      ]);
+      const { data: devs } = await api.get('/tracking/devices');
       setDevices(devs);
+    } catch { /* silent */ }
+  }, []);
+
+  const loadMapDevices = useCallback(async () => {
+    try {
+      const { data: map } = await api.get('/tracking/map');
       setMapDevices(map);
     } catch { /* silent */ }
   }, []);
@@ -688,8 +691,10 @@ export default function Tracking({ readOnly = false }) {
 
   useEffect(() => {
     setLoading(true);
-    Promise.all([loadDevices(), loadBikes(), loadGeofences()]).finally(() => setLoading(false));
-  }, [loadDevices, loadBikes, loadGeofences]);
+    Promise.all([loadDevices(), loadBikes(), loadGeofences()])
+      .finally(() => setLoading(false));
+    loadMapDevices(); // load map data independently; don't block the loading gate
+  }, [loadDevices, loadBikes, loadGeofences, loadMapDevices]);
 
   // ── SSE real-time feed ───────────────────────────────────────────
   useEffect(() => {

@@ -318,7 +318,13 @@ router.get('/live', authRequired, trackingReadOnly, (req, res) => {
 // ---------- Geofences ----------
 
 router.get('/geofences', authRequired, trackingReadOnly, async (req, res) => {
-  const { rows } = await pgDb.query(`SELECT * FROM geofences ORDER BY created_at DESC`);
+  const params = [];
+  let sql = 'SELECT * FROM geofences WHERE 1=1';
+  if (req.query.zone_type) { params.push(req.query.zone_type); sql += ` AND zone_type=$${params.length}`; }
+  if (req.query.active != null) { params.push(req.query.active !== '0' && req.query.active !== 'false'); sql += ` AND active=$${params.length}`; }
+  if (req.query.bike_id)    { params.push(Number(req.query.bike_id)); sql += ` AND bike_id=$${params.length}`; }
+  sql += ' ORDER BY created_at DESC';
+  const { rows } = await pgDb.query(sql, params);
   for (const gf of rows) {
     if (gf.bike_id) {
       const b = db.prepare('SELECT registration FROM bikes WHERE id = ?').get(gf.bike_id);
@@ -326,6 +332,17 @@ router.get('/geofences', authRequired, trackingReadOnly, async (req, res) => {
     }
   }
   res.json(rows);
+});
+
+router.get('/geofences/:id', authRequired, trackingReadOnly, async (req, res) => {
+  const { rows } = await pgDb.query('SELECT * FROM geofences WHERE id=$1', [req.params.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Geofence not found' });
+  const gf = rows[0];
+  if (gf.bike_id) {
+    const b = db.prepare('SELECT registration FROM bikes WHERE id = ?').get(gf.bike_id);
+    gf.bike_registration = b?.registration || null;
+  }
+  res.json(gf);
 });
 
 router.post('/geofences', authRequired, adminOnly, async (req, res) => {

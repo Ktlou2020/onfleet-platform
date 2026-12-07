@@ -7,6 +7,7 @@ const pgDb = require('../pgDb');
 const { authRequired, adminOnly, trackingReadOnly } = require('../middleware/auth');
 const teltonikaServer = require('../tcp/teltonikaServer');
 const trackingEvents = require('../trackingEvents');
+const wrap = fn => (req, res, next) => fn(req, res, next).catch(next);
 
 const ENGINE_CUT_CMD  = { FMB920: 'setdigout 1 1', FMC920: 'setdigout 1 1', FMB965: 'setdigout 2 1', other: 'setdigout 1 1' };
 const ENGINE_REST_CMD = { FMB920: 'setdigout 1 0', FMC920: 'setdigout 1 0', FMB965: 'setdigout 2 0', other: 'setdigout 1 0' };
@@ -71,7 +72,7 @@ function getBikeMap(bikeIds) {
 
 // ---------- Devices ----------
 
-router.get('/devices', authRequired, trackingReadOnly, async (req, res) => {
+router.get('/devices', authRequired, trackingReadOnly, wrap(async (req, res) => {
   const { rows: devices } = await pgDb.query(
     `SELECT * FROM tracking_devices ORDER BY connected DESC, last_seen_at DESC`
   );
@@ -101,9 +102,9 @@ router.get('/devices', authRequired, trackingReadOnly, async (req, res) => {
     } : {}),
   }));
   res.json(result);
-});
+}));
 
-router.get('/devices/:id', authRequired, trackingReadOnly, async (req, res) => {
+router.get('/devices/:id', authRequired, trackingReadOnly, wrap(async (req, res) => {
   const { rows } = await pgDb.query('SELECT * FROM tracking_devices WHERE id=$1', [req.params.id]);
   if (!rows[0]) return res.status(404).json({ error: 'Device not found' });
   const d = rows[0];
@@ -114,7 +115,7 @@ router.get('/devices/:id', authRequired, trackingReadOnly, async (req, res) => {
   const connImeis = teltonikaServer.getConnectedIMEIs();
   const status = deviceStatus(d.imei, d.last_seen_at, connImeis);
   res.json({ ...d, device_status: status, connected: status !== 'offline' ? 1 : 0, ...(bike || {}) });
-});
+}));
 
 router.post('/devices', authRequired, adminOnly, async (req, res) => {
   const { imei, model, bike_id, label } = req.body;
@@ -133,7 +134,7 @@ router.post('/devices', authRequired, adminOnly, async (req, res) => {
   }
 });
 
-router.put('/devices/:id', authRequired, adminOnly, async (req, res) => {
+router.put('/devices/:id', authRequired, adminOnly, wrap(async (req, res) => {
   const { model, label } = req.body;
   const validModels = ['FMB920', 'FMB965', 'FMC920', 'other'];
   if (model !== undefined && !validModels.includes(model)) return res.status(400).json({ error: `Model must be one of: ${validModels.join(', ')}` });
@@ -153,18 +154,18 @@ router.put('/devices/:id', authRequired, adminOnly, async (req, res) => {
     );
   }
   res.json({ ok: true });
-});
+}));
 
-router.delete('/devices/:id', authRequired, adminOnly, async (req, res) => {
+router.delete('/devices/:id', authRequired, adminOnly, wrap(async (req, res) => {
   const { rows } = await pgDb.query('SELECT id, imei FROM tracking_devices WHERE id=$1', [req.params.id]);
   if (!rows[0]) return res.status(404).json({ error: 'Device not found' });
   await pgDb.query('DELETE FROM tracking_devices WHERE id=$1', [rows[0].id]);
   res.json({ ok: true });
-});
+}));
 
 // ---------- Positions ----------
 
-router.get('/devices/:id/positions', authRequired, trackingReadOnly, async (req, res) => {
+router.get('/devices/:id/positions', authRequired, trackingReadOnly, wrap(async (req, res) => {
   const { rows: devRows } = await pgDb.query('SELECT * FROM tracking_devices WHERE id=$1', [req.params.id]);
   if (!devRows[0]) return res.status(404).json({ error: 'Device not found' });
   if (!devRows[0].bike_id) return res.json([]);
@@ -182,11 +183,11 @@ router.get('/devices/:id/positions', authRequired, trackingReadOnly, async (req,
 
   const { rows } = await pgDb.query(sql, params);
   res.json(rows.reverse());
-});
+}));
 
 // ---------- Commands ----------
 
-router.post('/devices/:id/commands', authRequired, adminOnly, async (req, res) => {
+router.post('/devices/:id/commands', authRequired, adminOnly, wrap(async (req, res) => {
   const { rows: devRows } = await pgDb.query('SELECT * FROM tracking_devices WHERE id=$1', [req.params.id]);
   if (!devRows[0]) return res.status(404).json({ error: 'Device not found' });
   const device = devRows[0];
@@ -222,9 +223,9 @@ router.post('/devices/:id/commands', authRequired, adminOnly, async (req, res) =
         ? 'Wake signal sent — device will respond shortly'
         : 'Device offline — command queued for next connection',
   });
-});
+}));
 
-router.get('/devices/:id/commands', authRequired, trackingReadOnly, async (req, res) => {
+router.get('/devices/:id/commands', authRequired, trackingReadOnly, wrap(async (req, res) => {
   const { rows: devRows } = await pgDb.query('SELECT id FROM tracking_devices WHERE id=$1', [req.params.id]);
   if (!devRows[0]) return res.status(404).json({ error: 'Device not found' });
   const { rows } = await pgDb.query(
@@ -239,11 +240,11 @@ router.get('/devices/:id/commands', authRequired, trackingReadOnly, async (req, 
     }
   }
   res.json(rows);
-});
+}));
 
 // ---------- Map overview ----------
 
-router.get('/map', authRequired, trackingReadOnly, async (req, res) => {
+router.get('/map', authRequired, trackingReadOnly, wrap(async (req, res) => {
   const connected = teltonikaServer.getConnectedIMEIs();
 
   // Get all devices with a linked bike
@@ -289,7 +290,7 @@ router.get('/map', authRequired, trackingReadOnly, async (req, res) => {
       };
     });
   res.json(result);
-});
+}));
 
 // ---------- SSE live stream ----------
 
@@ -317,7 +318,7 @@ router.get('/live', authRequired, trackingReadOnly, (req, res) => {
 
 // ---------- Geofences ----------
 
-router.get('/geofences', authRequired, trackingReadOnly, async (req, res) => {
+router.get('/geofences', authRequired, trackingReadOnly, wrap(async (req, res) => {
   const params = [];
   let sql = 'SELECT * FROM geofences WHERE 1=1';
   if (req.query.zone_type) { params.push(req.query.zone_type); sql += ` AND zone_type=$${params.length}`; }
@@ -332,9 +333,9 @@ router.get('/geofences', authRequired, trackingReadOnly, async (req, res) => {
     }
   }
   res.json(rows);
-});
+}));
 
-router.get('/geofences/:id', authRequired, trackingReadOnly, async (req, res) => {
+router.get('/geofences/:id', authRequired, trackingReadOnly, wrap(async (req, res) => {
   const { rows } = await pgDb.query('SELECT * FROM geofences WHERE id=$1', [req.params.id]);
   if (!rows[0]) return res.status(404).json({ error: 'Geofence not found' });
   const gf = rows[0];
@@ -343,9 +344,9 @@ router.get('/geofences/:id', authRequired, trackingReadOnly, async (req, res) =>
     gf.bike_registration = b?.registration || null;
   }
   res.json(gf);
-});
+}));
 
-router.post('/geofences', authRequired, adminOnly, async (req, res) => {
+router.post('/geofences', authRequired, adminOnly, wrap(async (req, res) => {
   const { name, lat, lng, radius_m, bike_id, zone_type, color, polygon_coords } = req.body;
   if (!name) return res.status(400).json({ error: 'name is required' });
   const hasPolygon = Array.isArray(polygon_coords) && polygon_coords.length >= 3;
@@ -359,9 +360,9 @@ router.post('/geofences', authRequired, adminOnly, async (req, res) => {
     [name, centerLat, centerLng, radius, bike_id || null, zone_type || 'standard', color || null, hasPolygon ? JSON.stringify(polygon_coords) : null, req.user.id]
   );
   res.status(201).json({ id: rows[0].id });
-});
+}));
 
-router.put('/geofences/:id', authRequired, adminOnly, async (req, res) => {
+router.put('/geofences/:id', authRequired, adminOnly, wrap(async (req, res) => {
   const { rows } = await pgDb.query('SELECT id FROM geofences WHERE id=$1', [req.params.id]);
   if (!rows[0]) return res.status(404).json({ error: 'Geofence not found' });
   const { name, lat, lng, radius_m, bike_id, active, polygon_coords } = req.body;
@@ -388,18 +389,18 @@ router.put('/geofences/:id', authRequired, adminOnly, async (req, res) => {
     rows[0].id,
   ]);
   res.json({ ok: true });
-});
+}));
 
-router.delete('/geofences/:id', authRequired, adminOnly, async (req, res) => {
+router.delete('/geofences/:id', authRequired, adminOnly, wrap(async (req, res) => {
   const { rows } = await pgDb.query('SELECT id FROM geofences WHERE id=$1', [req.params.id]);
   if (!rows[0]) return res.status(404).json({ error: 'Geofence not found' });
   await pgDb.query('DELETE FROM geofences WHERE id=$1', [rows[0].id]);
   res.json({ ok: true });
-});
+}));
 
 // ---------- Trips ----------
 
-router.get('/trips', authRequired, trackingReadOnly, async (req, res) => {
+router.get('/trips', authRequired, trackingReadOnly, wrap(async (req, res) => {
   const limit  = Math.min(Number(req.query.limit) || 50, 200);
   const bikeId = req.query.bike_id ? Number(req.query.bike_id) : null;
   const params = [];
@@ -413,11 +414,11 @@ router.get('/trips', authRequired, trackingReadOnly, async (req, res) => {
     t.bike_registration = b?.registration || null;
   }
   res.json(rows);
-});
+}));
 
 // ---------- Alerts ----------
 
-router.get('/alerts', authRequired, trackingReadOnly, async (req, res) => {
+router.get('/alerts', authRequired, trackingReadOnly, wrap(async (req, res) => {
   const limit      = Math.min(Number(req.query.limit) || 100, 500);
   const bikeId     = req.query.bike_id ? Number(req.query.bike_id) : null;
   const unackedOnly = req.query.unacked === '1';
@@ -433,16 +434,16 @@ router.get('/alerts', authRequired, trackingReadOnly, async (req, res) => {
     a.bike_registration = b?.registration || null;
   }
   res.json(rows);
-});
+}));
 
-router.put('/alerts/:id/acknowledge', authRequired, trackingReadOnly, async (req, res) => {
+router.put('/alerts/:id/acknowledge', authRequired, trackingReadOnly, wrap(async (req, res) => {
   const { rows } = await pgDb.query('SELECT id FROM tracking_alerts WHERE id=$1', [req.params.id]);
   if (!rows[0]) return res.status(404).json({ error: 'Alert not found' });
   await pgDb.query('UPDATE tracking_alerts SET acknowledged_at=NOW() WHERE id=$1', [rows[0].id]);
   res.json({ ok: true });
-});
+}));
 
-router.post('/alerts/acknowledge-all', authRequired, trackingReadOnly, async (req, res) => {
+router.post('/alerts/acknowledge-all', authRequired, trackingReadOnly, wrap(async (req, res) => {
   const bikeId = req.body.bike_id ? Number(req.body.bike_id) : null;
   if (bikeId) {
     await pgDb.query('UPDATE tracking_alerts SET acknowledged_at=NOW() WHERE bike_id=$1 AND acknowledged_at IS NULL', [bikeId]);
@@ -450,11 +451,11 @@ router.post('/alerts/acknowledge-all', authRequired, trackingReadOnly, async (re
     await pgDb.query('UPDATE tracking_alerts SET acknowledged_at=NOW() WHERE acknowledged_at IS NULL');
   }
   res.json({ ok: true });
-});
+}));
 
 // ---------- Alert settings ----------
 
-router.get('/alert-settings', authRequired, trackingReadOnly, async (req, res) => {
+router.get('/alert-settings', authRequired, trackingReadOnly, wrap(async (req, res) => {
   const deviceId = req.query.device_id ? Number(req.query.device_id) : null;
 
   const { rows: globalRows } = await pgDb.query('SELECT * FROM alert_settings');
@@ -488,9 +489,9 @@ router.get('/alert-settings', authRequired, trackingReadOnly, async (req, res) =
     };
   });
   res.json(result);
-});
+}));
 
-router.put('/alert-settings', authRequired, adminOnly, async (req, res) => {
+router.put('/alert-settings', authRequired, adminOnly, wrap(async (req, res) => {
   // Accept array (legacy) or { settings, device_id, apply_to_all }
   let settings, deviceId, applyToAll;
   if (Array.isArray(req.body)) {
@@ -543,7 +544,7 @@ router.put('/alert-settings', authRequired, adminOnly, async (req, res) => {
 
   require('../services/tripService').reloadAlertSettings();
   res.json({ ok: true });
-});
+}));
 
 router.delete('/alert-settings/device/:device_id', authRequired, adminOnly, async (req, res) => {
   try {
@@ -558,6 +559,11 @@ router.get('/notification-users', authRequired, trackingReadOnly, (req, res) => 
     `SELECT id, full_name, email, role FROM users WHERE role IN ('superadmin','admin') AND deleted_at IS NULL ORDER BY full_name`
   ).all();
   res.json(users);
+});
+
+router.use((err, req, res, _next) => {
+  console.error('[tracking]', err.message);
+  if (!res.headersSent) res.status(503).json({ error: 'Service temporarily unavailable' });
 });
 
 module.exports = router;

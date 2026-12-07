@@ -624,11 +624,18 @@ router.get('/email-provider-status', (req, res) => {
 
 router.get('/users', (req, res) => {
   const role = req.query.role;
-  const sql = `SELECT id, email, full_name, phone, role, status, country_of_origin, avatar_url, user_tags, created_at
+  const search = req.query.search ? `%${req.query.search.trim()}%` : null;
+  const includeDeleted = req.query.include_deleted === '1';
+  const where = [];
+  const values = [];
+  if (!includeDeleted) where.push('deleted_at IS NULL');
+  if (role) { where.push('role = ?'); values.push(role); }
+  if (search) { where.push('(email LIKE ? OR full_name LIKE ? OR phone LIKE ?)'); values.push(search, search, search); }
+  const sql = `SELECT id, email, full_name, phone, role, status, country_of_origin, avatar_url, user_tags, created_at, deleted_at
     FROM users
-    WHERE deleted_at IS NULL ${role ? 'AND role = ?' : ''}
+    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
     ORDER BY created_at DESC`;
-  const users = role ? db.prepare(sql).all(role) : db.prepare(sql).all();
+  const users = db.prepare(sql).all(...values);
   res.json({ users });
 });
 

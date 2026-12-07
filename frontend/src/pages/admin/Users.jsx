@@ -31,6 +31,7 @@ export default function AdminUsers() {
   const [filter, setFilter] = useState('');
   const [search, setSearch] = useState('');
   const [tagFilter, setTagFilter] = useState('');
+  const [includeDeleted, setIncludeDeleted] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [showCreate, setShowCreate] = useState(false);
@@ -52,16 +53,16 @@ export default function AdminUsers() {
     message: 'Please use the secure link below to set a new password for your OnFleet account.'
   });
 
-  const load = async () => {
+  const load = async (withDeleted = includeDeleted) => {
     const [usersRes, providerRes] = await Promise.all([
-      api.get('/admin/users'),
+      api.get(`/admin/users${withDeleted ? '?include_deleted=1' : ''}`),
       api.get('/admin/email-provider-status')
     ]);
     setUsers(usersRes.data.users || []);
     setProviderInfo(providerRes.data || null);
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(includeDeleted); }, [includeDeleted]);
   useEffect(() => { setPage(1); }, [search, filter, tagFilter]);
 
   useEffect(() => {
@@ -308,6 +309,11 @@ export default function AdminUsers() {
         {[['', 'All'], ['rider', 'Riders'], ['technician', 'Technicians'], ['control_room', 'Control Room'], ['admin', 'Admins'], ['superadmin', 'Superadmins']].map(([value, label]) => (
           <button key={value} onClick={() => setFilter(value)} className={`btn btn-sm ${filter === value ? '' : 'btn-secondary'}`}>{label}</button>
         ))}
+        <button
+          className={`btn btn-sm ${includeDeleted ? 'btn-danger' : 'btn-secondary'}`}
+          onClick={() => setIncludeDeleted(v => !v)}
+          title="Include soft-deleted accounts"
+        >{includeDeleted ? 'Hiding deleted' : 'Show deleted'}</button>
         {user?.role === 'superadmin' && dirtyRoles > 0 && <span className="muted text-sm">Unsaved role changes are highlighted per user.</span>}
         {!!tagFilter && <span className="badge badge-muted">Tag filter: {tagFilter}</span>}
       </div>
@@ -348,6 +354,7 @@ export default function AdminUsers() {
                       <div className="avatar" style={{ backgroundImage: account.avatar_url ? `url(${account.avatar_url})` : 'none', backgroundSize: 'cover', backgroundPosition: 'center' }}>{account.avatar_url ? '' : account.full_name?.[0]}</div>
                       <div>
                         <strong>{account.full_name}</strong>
+                        {account.deleted_at && <span className="badge badge-danger" style={{ marginLeft: 6, fontSize: 10 }}>deleted</span>}
                         <div className="text-xs muted">{account.email}</div>
                         {!!tags.length && (
                           <div className="row" style={{ gap: 6, marginTop: 6, flexWrap: 'wrap' }}>

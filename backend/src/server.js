@@ -167,6 +167,12 @@ app.use('/api/v1', require('./routes/apiV1'));
 app.use('/api/tracking', require('./routes/tracking'));
 app.use('/api/public', require('./routes/public'));
 
+// Block .git directory from being served publicly
+app.use((req, res, next) => {
+  if (/^\/\.git(\/|$)/i.test(req.path)) return res.status(404).end();
+  next();
+});
+
 // Serve built frontend (production preview)
 const frontendDist = path.join(__dirname, '../../frontend/dist');
 const frontendIndexPath = path.join(frontendDist, 'index.html');

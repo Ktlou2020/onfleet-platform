@@ -157,6 +157,17 @@ function parsePacket(packet) {
 }
 
 // ── Async: write parsed GPS records to Postgres ───────────────────────────────
+async function pgQueryWithRetry(sql, params, retries = 2) {
+  for (let i = 0; i <= retries; i++) {
+    try {
+      return await pgDb.query(sql, params);
+    } catch (err) {
+      if (i === retries) throw err;
+      await new Promise(r => setTimeout(r, 500 * (i + 1)));
+    }
+  }
+}
+
 async function storeRecords(imei, device, records) {
   if (!device?.bike_id || !records.length) return;
 
@@ -164,7 +175,7 @@ async function storeRecords(imei, device, records) {
   for (const rec of records) {
     const recAt = new Date(rec.ts).toISOString();
     const ignition = rec.io[239] !== undefined ? rec.io[239] : null;
-    await pgDb.query(
+    await pgQueryWithRetry(
       `INSERT INTO gps_pings (bike_id, lat, lng, speed_kmh, heading, recorded_at, satellites, altitude, ignition, io_data)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [device.bike_id, rec.lat, rec.lng, rec.speed, rec.angle, recAt,
@@ -318,6 +329,14 @@ function handleConnection(socket) {
       if (buf.length < 2 + imeiLen) return;
       imei = buf.slice(2, 2 + imeiLen).toString('ascii');
       buf = buf.slice(2 + imeiLen);
+
+      // IMEIs are always 10–20 decimal digits; reject binary garbage early
+      if (!/^\d{10,20}$/.test(imei)) {
+        socket.write(Buffer.from([0x00]));
+        console.log(`[Teltonika] rejected invalid IMEI`);
+        socket.end();
+        return;
+      }
 
       const { rows } = await pgDb.query('SELECT * FROM tracking_devices WHERE imei=$1', [imei]);
       const device = rows[0];

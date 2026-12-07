@@ -334,7 +334,7 @@ router.get('/mine', authRequired, (req, res) => {
 
 router.get('/', authRequired, adminOnly, (req, res) => {
   const status = req.query.status;
-  const where = [`${adminVisibleApplicationClause('a', 'u', 'b')}`];
+  const where = ['1=1'];
   const values = [];
   if (status) {
     where.push('a.status = ?');

@@ -31,4 +31,14 @@ const MIN_TRUSTED_SATELLITES = 4;
 // this reading current" differently.
 const MAX_ACTIONABLE_FIX_AGE_MS = 5 * 60 * 1000;
 
-module.exports = { MIN_TRUSTED_SATELLITES, MAX_ACTIONABLE_FIX_AGE_MS };
+// How long a position is kept.
+//
+// gps_pings is by far the largest table — 22 million rows and 9.6 GB by
+// December 2026 — and nothing reads further back than this: the risk baseline
+// looks at 30 days, address verification at 21, and everything else at the
+// latest fix or a named trip. Trips, alerts and distances are kept in their
+// own tables and are not affected; what goes is the ability to replay the
+// route of a journey older than this.
+const PING_RETENTION_DAYS = 90;
+
+module.exports = { MIN_TRUSTED_SATELLITES, MAX_ACTIONABLE_FIX_AGE_MS, PING_RETENTION_DAYS };

@@ -490,6 +490,19 @@ function start() {
   const { runScheduledBackup } = require('./backupService');
   cron.schedule('0 3 * * *', () => runScheduledBackup().catch(e => console.error('[backup]', e.message)));
 
+  // Position history older than the retention period — nightly at 23:30 UTC
+  // (01:30 in Johannesburg), when the fleet is parked and inserts are at their
+  // lowest, and clear of the 02:30 baseline rebuild and the 03:00 backup that
+  // read the same table. Not run at boot: the first run has months to clear
+  // and a deploy in the middle of the day is no time to start it.
+  const { prunePings } = require('./pingRetention');
+  cron.schedule('30 23 * * *', () => prunePings()
+    .then((r) => console.log(r.skipped
+      ? `[ping-retention] ${r.skipped}`
+      : `[ping-retention] deleted ${r.deleted} positions older than ${r.cutoff} from ${r.bikesPruned} of ${r.bikesChecked} bikes`
+        + `${r.finished ? '' : ' — out of time, continues tomorrow night'}`))
+    .catch((e) => console.error('[ping-retention]', e.message)));
+
   // Automated collections escalation — daily at 07:00, after the daily reminders
   // wave so today's fresh reminders aren't double-counted as "still overdue"
   const { runAutomatedDunning } = require('./dunningService');

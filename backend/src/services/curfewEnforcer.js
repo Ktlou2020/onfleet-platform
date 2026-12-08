@@ -38,6 +38,7 @@ async function getActiveBikesWithDevices() {
   return rows;
 }
 
+// Returns null when the speed can't be read — callers must not treat that as stationary
 async function getLatestSpeed(bikeId) {
   try {
     const { rows } = await pgDb.query(
@@ -45,7 +46,10 @@ async function getLatestSpeed(bikeId) {
       [bikeId]
     );
     return rows[0]?.speed_kmh ?? 0;
-  } catch { return 0; }
+  } catch (err) {
+    console.error(`[Curfew] Speed lookup failed for bike ${bikeId}:`, err.message);
+    return null;
+  }
 }
 
 async function queueAndSend(deviceId, imei, model, commandType) {
@@ -101,9 +105,11 @@ async function runCurfewStart() {
     if (excluded.has(dev.bike_id)) { skipped++; continue; }
     try {
       const speed = await getLatestSpeed(dev.bike_id);
-      if (speed >= CURFEW_SPEED_THRESHOLD) {
+      if (speed === null || speed >= CURFEW_SPEED_THRESHOLD) {
         pendingCuts.set(dev.bike_id, { deviceId: dev.device_id, imei: dev.imei, model: dev.model });
-        console.log(`[Curfew] Deferred — bike ${dev.bike_id} moving at ${speed} km/h`);
+        console.log(speed === null
+          ? `[Curfew] Deferred — bike ${dev.bike_id} speed unknown, waiting for its next ping`
+          : `[Curfew] Deferred — bike ${dev.bike_id} moving at ${speed} km/h`);
         deferred++;
       } else {
         await applyCut(dev.device_id, dev.imei, dev.model, dev.bike_id);

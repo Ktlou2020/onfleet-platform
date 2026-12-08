@@ -1,15 +1,39 @@
 import { useEffect, useState, useMemo } from 'react';
-import { RefreshCw, Plus, Copy, Eye, EyeOff } from 'lucide-react';
+import { RefreshCw, Plus, Copy, Eye, EyeOff, Filter, ChevronDown, ChevronUp } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import { Loading, fmtDate } from '../../components/ui';
 
 const SCOPE_LABEL = { platform: 'Platform (all orgs)', organization: 'Organisation' };
 
+const ALERT_LABELS = {
+  geofence_enter:   'Entered geofence',
+  geofence_exit:    'Left geofence',
+  harsh_brake:      'Harsh braking',
+  harsh_accel:      'Harsh acceleration',
+  harsh_cornering:  'Harsh cornering',
+  idle:             'Extended idle',
+  speeding:         'Speeding',
+  panic:            'Panic / SOS',
+  power_disconnect: 'Power disconnected',
+  low_battery:      'Low battery',
+  movement:         'Unauthorised movement',
+  tamper:           'GPS tamper',
+  device_offline:   'Device offline',
+  engine_cut_auto:  'Engine cut (auto)',
+  engine_restored:  'Engine restored',
+  trip_start:       'Trip started',
+  trip_end:         'Trip ended',
+  overstay:         'Overstay',
+  sos:              'SOS',
+  custom:           'Custom',
+};
+
 export default function AdminWebhooks() {
   const [loading, setLoading] = useState(true);
   const [hooks, setHooks] = useState([]);
   const [orgs, setOrgs] = useState([]);
+  const [alertTypes, setAlertTypes] = useState([]);
   const [orgFilter, setOrgFilter] = useState('');
   const [showRevoked, setShowRevoked] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -17,6 +41,12 @@ export default function AdminWebhooks() {
   const [secretVisible, setSecretVisible] = useState(false);
   const [form, setForm] = useState({ name: '', url: '', scope: 'organization', organization_id: '' });
   const [saving, setSaving] = useState(false);
+
+  // filter editing
+  const [filterEditId, setFilterEditId] = useState(null);
+  const [filterAllEvents, setFilterAllEvents] = useState(true);
+  const [filterDraft, setFilterDraft] = useState([]);
+  const [savingFilters, setSavingFilters] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -26,6 +56,7 @@ export default function AdminWebhooks() {
         api.get('/admin/organizations'),
       ]);
       setHooks(hooksRes.data.webhooks || []);
+      setAlertTypes(hooksRes.data.alert_types || Object.keys(ALERT_LABELS));
       setOrgs(orgsRes.data || []);
     } catch {
       toast.error('Could not load webhooks');
@@ -93,6 +124,40 @@ export default function AdminWebhooks() {
 
   const copySecret = () => {
     navigator.clipboard.writeText(newSecret).then(() => toast.success('Secret copied'));
+  };
+
+  const openFilterEdit = (hook) => {
+    if (filterEditId === hook.id) { setFilterEditId(null); return; }
+    const existing = hook.event_filters;
+    if (existing && Array.isArray(existing) && existing.length > 0) {
+      setFilterAllEvents(false);
+      setFilterDraft(existing);
+    } else {
+      setFilterAllEvents(true);
+      setFilterDraft([...alertTypes]);
+    }
+    setFilterEditId(hook.id);
+  };
+
+  const saveFilters = async (hookId) => {
+    setSavingFilters(true);
+    try {
+      const event_types = filterAllEvents ? null : filterDraft;
+      const res = await api.put(`/admin/webhooks/${hookId}/filters`, { event_types });
+      toast.success('Event filters saved');
+      setHooks(prev => prev.map(h => h.id === hookId ? { ...h, event_filters: res.data.event_filters } : h));
+      setFilterEditId(null);
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not save filters');
+    } finally {
+      setSavingFilters(false);
+    }
+  };
+
+  const toggleType = (type) => {
+    setFilterDraft(prev =>
+      prev.includes(type) ? prev.filter(t => t !== type) : [...prev, type]
+    );
   };
 
   const filtered = useMemo(() => hooks.filter(h => {
@@ -230,38 +295,118 @@ export default function AdminWebhooks() {
                 <th>Created by</th>
                 <th>Created</th>
                 <th>Status</th>
+                <th>Events</th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map(h => (
-                <tr key={h.id}>
-                  <td style={{ fontWeight: 500 }}>{h.name}</td>
-                  <td><code style={{ fontSize: 11, wordBreak: 'break-all' }}>{h.url}</code></td>
-                  <td><span style={{ fontSize: 11 }}>{SCOPE_LABEL[h.scope] || h.scope}</span></td>
-                  <td className="muted text-sm">{h.scope === 'platform' ? <em>All</em> : (h.org_name || '—')}</td>
-                  <td><code style={{ fontSize: 12 }}>{h.secret_prefix}…</code></td>
-                  <td className="muted text-sm">{h.created_by_name || '—'}</td>
-                  <td>{fmtDate(h.created_at)}</td>
-                  <td>
-                    {h.revoked_at
-                      ? <span style={{ color: 'var(--danger)', fontSize: 12 }}>Revoked {fmtDate(h.revoked_at)}</span>
-                      : <span style={{ color: 'var(--success)', fontSize: 12 }}>Active</span>}
-                  </td>
-                  <td>
-                    {!h.revoked_at && (
-                      <div className="row" style={{ gap: 6 }}>
-                        <button
-                          className="btn btn-sm btn-secondary"
-                          onClick={() => sendTest(h)}
-                          disabled={testing[h.id]}
-                        >{testing[h.id] ? 'Sending…' : 'Send test'}</button>
-                        <button className="btn btn-sm btn-danger" onClick={() => revoke(h)}>Revoke</button>
-                      </div>
+              {filtered.map(h => {
+                const filters = h.event_filters;
+                const hasFilter = filters && Array.isArray(filters) && filters.length > 0;
+                const isOpen = filterEditId === h.id;
+                return (
+                  <>
+                    <tr key={h.id}>
+                      <td style={{ fontWeight: 500 }}>{h.name}</td>
+                      <td><code style={{ fontSize: 11, wordBreak: 'break-all' }}>{h.url}</code></td>
+                      <td><span style={{ fontSize: 11 }}>{SCOPE_LABEL[h.scope] || h.scope}</span></td>
+                      <td className="muted text-sm">{h.scope === 'platform' ? <em>All</em> : (h.org_name || '—')}</td>
+                      <td><code style={{ fontSize: 12 }}>{h.secret_prefix}…</code></td>
+                      <td className="muted text-sm">{h.created_by_name || '—'}</td>
+                      <td>{fmtDate(h.created_at)}</td>
+                      <td>
+                        {h.revoked_at
+                          ? <span style={{ color: 'var(--danger)', fontSize: 12 }}>Revoked {fmtDate(h.revoked_at)}</span>
+                          : <span style={{ color: 'var(--success)', fontSize: 12 }}>Active</span>}
+                      </td>
+                      <td>
+                        {!h.revoked_at && (
+                          <span style={{ fontSize: 11, color: hasFilter ? 'var(--primary)' : 'var(--muted)' }}>
+                            {hasFilter ? `${filters.length} of ${alertTypes.length}` : 'All events'}
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        {!h.revoked_at && (
+                          <div className="row" style={{ gap: 6 }}>
+                            <button
+                              className={`btn btn-sm ${isOpen ? 'btn-primary' : 'btn-secondary'}`}
+                              onClick={() => openFilterEdit(h)}
+                              title="Configure event filters"
+                            >
+                              <Filter size={12} />
+                              {isOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                            </button>
+                            <button
+                              className="btn btn-sm btn-secondary"
+                              onClick={() => sendTest(h)}
+                              disabled={testing[h.id]}
+                            >{testing[h.id] ? 'Sending…' : 'Send test'}</button>
+                            <button className="btn btn-sm btn-danger" onClick={() => revoke(h)}>Revoke</button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                    {isOpen && (
+                      <tr key={`${h.id}-filters`}>
+                        <td colSpan={10} style={{ padding: 0, background: 'var(--surface-2)' }}>
+                          <div style={{ padding: '16px 20px', borderTop: '2px solid var(--primary)' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+                              <span style={{ fontWeight: 600, fontSize: 13 }}>Event filters — {h.name}</span>
+                              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer', marginLeft: 'auto' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={filterAllEvents}
+                                  onChange={e => {
+                                    setFilterAllEvents(e.target.checked);
+                                    if (e.target.checked) setFilterDraft([...alertTypes]);
+                                  }}
+                                />
+                                <strong>All events</strong>
+                                <span style={{ color: 'var(--muted)', fontSize: 11 }}>(no filter — send everything)</span>
+                              </label>
+                            </div>
+                            <div style={{
+                              display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                              gap: '6px 16px', opacity: filterAllEvents ? 0.4 : 1,
+                              pointerEvents: filterAllEvents ? 'none' : 'auto',
+                            }}>
+                              {alertTypes.map(type => (
+                                <label key={type} style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer', padding: '3px 0' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={filterDraft.includes(type)}
+                                    onChange={() => toggleType(type)}
+                                  />
+                                  <span>{ALERT_LABELS[type] || type}</span>
+                                  <code style={{ fontSize: 10, color: 'var(--muted)', marginLeft: 'auto' }}>{type}</code>
+                                </label>
+                              ))}
+                            </div>
+                            <div style={{ display: 'flex', gap: 8, marginTop: 14, alignItems: 'center' }}>
+                              {!filterAllEvents && (
+                                <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                                  {filterDraft.length} of {alertTypes.length} event types selected
+                                </span>
+                              )}
+                              <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+                                <button className="btn btn-sm btn-secondary" onClick={() => setFilterEditId(null)}>Cancel</button>
+                                <button
+                                  className="btn btn-sm btn-primary"
+                                  onClick={() => saveFilters(h.id)}
+                                  disabled={savingFilters || (!filterAllEvents && filterDraft.length === 0)}
+                                >
+                                  {savingFilters ? 'Saving…' : 'Save filters'}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
                     )}
-                  </td>
-                </tr>
-              ))}
+                  </>
+                );
+              })}
             </tbody>
           </table>
         )}

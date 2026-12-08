@@ -708,7 +708,8 @@ CREATE TABLE IF NOT EXISTS webhooks (
   scope TEXT NOT NULL DEFAULT 'organization' CHECK(scope IN ('platform','organization')),
   created_by INTEGER NOT NULL REFERENCES users(id),
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  revoked_at DATETIME
+  revoked_at DATETIME,
+  event_filters TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_webhooks_scope ON webhooks(scope, revoked_at);
 
@@ -1168,5 +1169,7 @@ if (!tableHasColumn('api_keys', 'scope')) {
     try { db.exec('ROLLBACK; PRAGMA foreign_keys = ON;'); } catch (_) {}
   }
 }
+
+ensureColumn('webhooks', 'event_filters', 'TEXT');
 
 module.exports = db;

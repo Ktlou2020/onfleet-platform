@@ -87,11 +87,19 @@ function getBikeInfo(bikeId) {
 
 function getActiveWebhooks(orgId) {
   return db.prepare(`
-    SELECT id, url, secret, scope, organization_id
+    SELECT id, url, secret, scope, organization_id, event_filters
     FROM webhooks
     WHERE revoked_at IS NULL
       AND (scope = 'platform' OR organization_id = ?)
   `).all(orgId);
+}
+
+function hookAllowsType(hook, alertType) {
+  if (!hook.event_filters) return true;
+  try {
+    const list = typeof hook.event_filters === 'string' ? JSON.parse(hook.event_filters) : hook.event_filters;
+    return Array.isArray(list) && list.includes(alertType);
+  } catch { return true; }
 }
 
 async function sendTestEvent(webhook) {
@@ -159,6 +167,7 @@ trackingEvents.on('alert', (alert) => {
       }
       const body = JSON.stringify(rawPayload);
       for (const hook of hooks) {
+        if (!hookAllowsType(hook, alert.alert_type)) continue;
         const sig = sign(hook.secret, body);
         deliver(hook, body, sig);
       }

@@ -1648,13 +1648,20 @@ router.post('/record-paystack-payment', superadminOnly, (req, res) => {
 
 // ─── Webhooks ─────────────────────────────────────────────────────────────────
 
+const ALL_ALERT_TYPES = [
+  'panic','tamper','power_disconnect','movement','theft_risk','night_movement','towing','engine_cut_auto',
+  'speeding','harsh_brake','geofence_exit',
+  'harsh_accel','harsh_cornering','geofence_enter','low_battery','long_trip','battery_declining',
+  'idle','device_offline','bike_dormant',
+];
+
 router.get('/webhooks', adminOnly, (req, res) => {
   const orgId = req.query.org_id ? Number(req.query.org_id) : null;
   const where = orgId ? 'WHERE w.organization_id = ?' : '';
   const params = orgId ? [orgId] : [];
   const hooks = db.prepare(`
     SELECT w.id, w.name, w.url, w.secret_prefix, w.scope, w.organization_id,
-           w.created_at, w.revoked_at,
+           w.created_at, w.revoked_at, w.event_filters,
            o.name AS org_name, u.full_name AS created_by_name
     FROM webhooks w
     LEFT JOIN organizations o ON o.id = w.organization_id
@@ -1662,7 +1669,13 @@ router.get('/webhooks', adminOnly, (req, res) => {
     ${where}
     ORDER BY w.created_at DESC
   `).all(...params);
-  res.json({ webhooks: hooks });
+  res.json({
+    webhooks: hooks.map(h => ({
+      ...h,
+      event_filters: h.event_filters ? JSON.parse(h.event_filters) : null,
+    })),
+    alert_types: ALL_ALERT_TYPES,
+  });
 });
 
 router.post('/webhooks', superadminOnly, (req, res) => {
@@ -1702,6 +1715,26 @@ router.delete('/webhooks/:id', superadminOnly, (req, res) => {
   db.prepare('UPDATE webhooks SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?').run(id);
   logAudit(req.user.id, 'admin.webhook_revoke', 'webhooks', id, { url: hook.url }, req.ip);
   res.json({ ok: true });
+});
+
+router.put('/webhooks/:id/filters', superadminOnly, (req, res) => {
+  const id = Number(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid id' });
+  const hook = db.prepare('SELECT id FROM webhooks WHERE id = ? AND revoked_at IS NULL').get(id);
+  if (!hook) return res.status(404).json({ error: 'Webhook not found or revoked' });
+
+  const { event_types } = req.body;
+  let filters = null;
+  if (event_types !== null && event_types !== undefined) {
+    if (!Array.isArray(event_types)) return res.status(400).json({ error: 'event_types must be an array' });
+    const invalid = event_types.filter(t => !ALL_ALERT_TYPES.includes(t));
+    if (invalid.length) return res.status(400).json({ error: `Unknown event types: ${invalid.join(', ')}` });
+    filters = event_types.length ? JSON.stringify([...new Set(event_types)]) : null;
+  }
+
+  db.prepare('UPDATE webhooks SET event_filters = ? WHERE id = ?').run(filters, id);
+  logAudit(req.user.id, 'admin.webhook_filters', 'webhooks', id, { event_filters: filters ? JSON.parse(filters) : null }, req.ip);
+  res.json({ ok: true, event_filters: filters ? JSON.parse(filters) : null });
 });
 
 // ─── API Keys (admin view across all orgs) ────────────────────────────────────

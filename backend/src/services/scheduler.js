@@ -323,6 +323,11 @@ function start() {
   cron.schedule('5 0 * * *', runScheduleRecalc);
   cron.schedule('30 6 1 * *', () => runMonthlyStatements().catch((error) => console.error('monthly statements failed', error)));
 
+  // Curfew enforcement — 00:00–04:00 SAST (Africa/Johannesburg)
+  const { runCurfewStart, runCurfewEnd } = require('./curfewEnforcer');
+  cron.schedule('0 0 * * *', () => runCurfewStart().catch(e => console.error('[Curfew] start failed:', e.message)), { timezone: 'Africa/Johannesburg' });
+  cron.schedule('0 4 * * *', () => runCurfewEnd().catch(e => console.error('[Curfew] end failed:', e.message)),   { timezone: 'Africa/Johannesburg' });
+
   // Device offline detection — runs every 5 minutes
   const { checkOfflineDevices } = require('./tripService');
   const runOfflineCheck = () => checkOfflineDevices().catch(e => console.error('[offline-check]', e.message));

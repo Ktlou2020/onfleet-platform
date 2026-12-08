@@ -1737,6 +1737,65 @@ router.put('/webhooks/:id/filters', superadminOnly, (req, res) => {
   res.json({ ok: true, event_filters: filters ? JSON.parse(filters) : null });
 });
 
+// ─── Curfew management ────────────────────────────────────────────────────────
+
+router.get('/curfew/status', superadminOnly, (req, res) => {
+  const { getCurfewStatus } = require('../services/curfewEnforcer');
+  const status = getCurfewStatus();
+  const excluded = db.prepare(`
+    SELECT ce.bike_id, b.registration, b.make, b.model, ce.notes, ce.created_at,
+           u.full_name AS excluded_by_name
+    FROM curfew_exclusions ce
+    JOIN bikes b ON b.id = ce.bike_id
+    LEFT JOIN users u ON u.id = ce.excluded_by
+    ORDER BY ce.created_at DESC
+  `).all();
+  res.json({ ...status, excluded_bikes: excluded });
+});
+
+router.get('/curfew/excluded', superadminOnly, (req, res) => {
+  const rows = db.prepare(`
+    SELECT ce.bike_id, b.registration, b.make, b.model, ce.notes, ce.created_at,
+           u.full_name AS excluded_by_name
+    FROM curfew_exclusions ce
+    JOIN bikes b ON b.id = ce.bike_id
+    LEFT JOIN users u ON u.id = ce.excluded_by
+    ORDER BY ce.created_at DESC
+  `).all();
+  res.json({ excluded_bikes: rows });
+});
+
+router.post('/curfew/excluded', superadminOnly, (req, res) => {
+  const bikeId = Number(req.body.bike_id);
+  if (!bikeId) return res.status(400).json({ error: 'bike_id is required' });
+  const bike = db.prepare('SELECT id, registration, make, model FROM bikes WHERE id = ?').get(bikeId);
+  if (!bike) return res.status(404).json({ error: 'Bike not found' });
+  db.prepare(`INSERT OR REPLACE INTO curfew_exclusions (bike_id, notes, excluded_by) VALUES (?,?,?)`)
+    .run(bikeId, req.body.notes || null, req.user.id);
+  logAudit(req.user.id, 'curfew.exclude_bike', 'curfew_exclusions', bikeId, { registration: bike.registration, notes: req.body.notes }, req.ip);
+  res.json({ ok: true, bike });
+});
+
+router.delete('/curfew/excluded/:bike_id', superadminOnly, (req, res) => {
+  const bikeId = Number(req.params.bike_id);
+  if (!bikeId) return res.status(400).json({ error: 'Invalid bike_id' });
+  const row = db.prepare('SELECT bike_id FROM curfew_exclusions WHERE bike_id = ?').get(bikeId);
+  if (!row) return res.status(404).json({ error: 'Bike not in exclusion list' });
+  db.prepare('DELETE FROM curfew_exclusions WHERE bike_id = ?').run(bikeId);
+  logAudit(req.user.id, 'curfew.include_bike', 'curfew_exclusions', bikeId, {}, req.ip);
+  res.json({ ok: true });
+});
+
+router.post('/curfew/trigger', superadminOnly, async (req, res) => {
+  const action = req.body.action;
+  if (!['start', 'end'].includes(action)) return res.status(400).json({ error: 'action must be start or end' });
+  const { runCurfewStart, runCurfewEnd } = require('../services/curfewEnforcer');
+  logAudit(req.user.id, `curfew.manual_${action}`, 'curfew_exclusions', null, {}, req.ip);
+  if (action === 'start') runCurfewStart().catch(e => console.error('[Curfew] manual start error:', e.message));
+  else                    runCurfewEnd().catch(e => console.error('[Curfew] manual end error:', e.message));
+  res.json({ ok: true, action });
+});
+
 // ─── API Keys (admin view across all orgs) ────────────────────────────────────
 
 router.get('/api-keys', (req, res) => {

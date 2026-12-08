@@ -1172,4 +1172,13 @@ if (!tableHasColumn('api_keys', 'scope')) {
 
 ensureColumn('webhooks', 'event_filters', 'TEXT');
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS curfew_exclusions (
+    bike_id    INTEGER PRIMARY KEY REFERENCES bikes(id) ON DELETE CASCADE,
+    notes      TEXT,
+    excluded_by INTEGER REFERENCES users(id),
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )
+`);
+
 module.exports = db;

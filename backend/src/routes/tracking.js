@@ -255,10 +255,14 @@ router.get('/map', authRequired, trackingReadOnly, wrap(async (req, res) => {
 
   const bikeIds = [...new Set(devices.map(d => d.bike_id))];
 
-  // Latest ping per bike (Postgres LATERAL / DISTINCT ON)
+  // Latest ping per bike: one index probe each. DISTINCT ON here sorts every ping ever recorded.
   const { rows: latestPings } = await pgDb.query(
-    `SELECT DISTINCT ON (bike_id) bike_id, speed_kmh, heading, ignition, satellites, altitude, io_data
-     FROM gps_pings WHERE bike_id = ANY($1) ORDER BY bike_id, recorded_at DESC`,
+    `SELECT b.bike_id, p.speed_kmh, p.heading, p.ignition, p.satellites, p.altitude, p.io_data
+     FROM unnest($1::int[]) AS b(bike_id)
+     CROSS JOIN LATERAL (
+       SELECT speed_kmh, heading, ignition, satellites, altitude, io_data
+       FROM gps_pings WHERE bike_id = b.bike_id ORDER BY recorded_at DESC LIMIT 1
+     ) p`,
     [bikeIds]
   );
   const pingMap = {};

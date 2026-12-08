@@ -16,6 +16,8 @@ const pool = process.env.DATABASE_URL
       connectionString: process.env.DATABASE_URL,
       ssl,
       max: 10,
+      // The API client gives up at 20 s; a query still running after that only holds a pool slot
+      statement_timeout: 15_000,
       idleTimeoutMillis: 600_000,
       connectionTimeoutMillis: 30_000,
     })

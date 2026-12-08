@@ -92,6 +92,9 @@ async function runTrackingSchema() {
       )
     `);
     await pgDb.query(`
+      CREATE INDEX IF NOT EXISTS idx_trips_bike_started ON trips(bike_id, started_at DESC)
+    `);
+    await pgDb.query(`
       CREATE TABLE IF NOT EXISTS tracking_alerts (
         id              SERIAL PRIMARY KEY,
         bike_id         INTEGER,

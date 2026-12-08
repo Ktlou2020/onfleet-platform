@@ -566,6 +566,8 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_org_slug ON organizations(slug);
 CREATE INDEX IF NOT EXISTS idx_payments_agreement ON payments(agreement_id);
+CREATE INDEX IF NOT EXISTS idx_agreements_bike_status ON agreements(bike_id, status);
+CREATE INDEX IF NOT EXISTS idx_agreements_user ON agreements(user_id);
 CREATE INDEX IF NOT EXISTS idx_schedule_agreement ON payment_schedules(agreement_id);
 CREATE INDEX IF NOT EXISTS idx_kyc_user ON kyc_documents(user_id);
 CREATE INDEX IF NOT EXISTS idx_apps_user ON applications(user_id);

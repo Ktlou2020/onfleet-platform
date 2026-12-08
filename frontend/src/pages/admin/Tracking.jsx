@@ -613,6 +613,7 @@ export default function Tracking({ readOnly = false }) {
 
   // Request browser notification permission once (silently — no prompt if already decided)
   useEffect(() => {
+    if (!('Notification' in window)) return; // absent on iOS Safari outside an installed PWA
     if (Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   }, []);
 
@@ -866,7 +867,7 @@ export default function Tracking({ readOnly = false }) {
                   playAlertBeep();
                   const label = ALERT_LABELS[p.alert_type] || p.alert_type;
                   const reg   = p.bike_registration || `Bike #${p.bike_id}`;
-                  if (Notification.permission === 'granted') {
+                  if ('Notification' in window && Notification.permission === 'granted') {
                     new Notification(`🚨 ${label}`, { body: reg, tag: `gps-${p.alert_type}`, silent: true });
                   }
                 }
@@ -904,19 +905,21 @@ export default function Tracking({ readOnly = false }) {
 
   const doDeviceRefresh = useCallback(async () => {
     if (!mountedRef.current || document.hidden) return;
-    try {
-      const [{ data: devs }, { data: map }] = await Promise.all([
-        api.get('/tracking/devices'),
-        api.get('/tracking/map'),
-      ]);
-      if (!mountedRef.current) return;
-      setDevices(devs);
+    // Settle independently so one slow endpoint can't discard the other's fresh data
+    const [devsRes, mapRes] = await Promise.allSettled([
+      api.get('/tracking/devices'),
+      api.get('/tracking/map'),
+    ]);
+    if (!mountedRef.current) return;
+    if (devsRes.status === 'fulfilled') setDevices(devsRes.value.data);
+    if (mapRes.status === 'fulfilled') {
+      const map = mapRes.value.data;
       setMapDevices(prev => map.map(incoming => {
         const live = prev.find(p => p.id === incoming.id);
         if (!live) return incoming;
         return { ...incoming, lat: live.lat ?? incoming.lat, lng: live.lng ?? incoming.lng, speed_kmh: live.speed_kmh ?? incoming.speed_kmh, heading: live.heading ?? incoming.heading, satellites: live.satellites ?? incoming.satellites, ignition: live.ignition ?? incoming.ignition, gsm_signal: live.gsm_signal ?? incoming.gsm_signal, battery_mv: live.battery_mv ?? incoming.battery_mv, ext_voltage_mv: live.ext_voltage_mv ?? incoming.ext_voltage_mv };
       }));
-    } catch { /* silent */ }
+    }
   }, []);
 
   const scheduleNextPoll = useCallback((forceActive = false) => {
@@ -946,6 +949,7 @@ export default function Tracking({ readOnly = false }) {
     const from = new Date(Date.now() - hours * 3_600_000).toISOString();
     try {
       const { data } = await api.get(`/tracking/devices/${deviceId}/positions?limit=500&from=${encodeURIComponent(from)}`);
+      if (selectedRef.current !== deviceId) return; // user moved to another device while this was in flight
       if (version === undefined || selectVersionRef.current === version) {
         setTrail(data.map(p => ({ lat: p.lat, lng: p.lng, speed_kmh: p.speed_kmh })));
         setPings([...data].reverse()); // newest-first for SSE dedup
@@ -960,6 +964,7 @@ export default function Tracking({ readOnly = false }) {
       const from = encodeURIComponent(new Date(dateStr + 'T00:00:00+02:00').toISOString());
       const to   = encodeURIComponent(new Date(dateStr + 'T23:59:59+02:00').toISOString());
       const { data } = await api.get(`/tracking/devices/${deviceId}/positions?limit=1000&from=${from}&to=${to}`);
+      if (selectedRef.current !== deviceId || pingDateRef.current !== dateStr) return;
       setDayPings([...data].reverse()); // newest-first
     } catch { /* silent */ } finally {
       setPingDateLoading(false);
@@ -1054,13 +1059,14 @@ export default function Tracking({ readOnly = false }) {
     loadDayPings(device.id, todayStr);
   }, [loadTrail, loadDayPings, trailRange]);
 
+  // selectDevice loads both for a newly selected device; these only react to range/date changes
   useEffect(() => {
-    if (selected) loadTrail(selected, trailRange);
-  }, [trailRange, selected, loadTrail]);
+    if (selectedRef.current) loadTrail(selectedRef.current, trailRange);
+  }, [trailRange, loadTrail]);
 
   useEffect(() => {
-    if (selected) loadDayPings(selected, pingDate);
-  }, [pingDate, selected, loadDayPings]);
+    if (selectedRef.current) loadDayPings(selectedRef.current, pingDate);
+  }, [pingDate, loadDayPings]);
 
   const refreshCommands = useCallback(async () => {
     if (!selected) return;

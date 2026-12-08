@@ -1646,4 +1646,33 @@ router.post('/record-paystack-payment', superadminOnly, (req, res) => {
   res.json({ success: true, payment_id: paymentId, amount: grossAmountZAR, reference: ref, net_to_wallet: grossAmountZAR });
 });
 
+// ─── API Keys (admin view across all orgs) ────────────────────────────────────
+
+router.get('/api-keys', (req, res) => {
+  const orgId = req.query.org_id ? Number(req.query.org_id) : null;
+  const where = orgId ? 'WHERE ak.organization_id = ?' : '';
+  const params = orgId ? [orgId] : [];
+  const keys = db.prepare(`
+    SELECT ak.id, ak.name, ak.key_prefix, ak.last_used_at, ak.revoked_at, ak.created_at,
+           ak.organization_id, o.name AS org_name,
+           u.full_name AS created_by_name
+    FROM api_keys ak
+    LEFT JOIN organizations o ON o.id = ak.organization_id
+    LEFT JOIN users u ON u.id = ak.created_by
+    ${where}
+    ORDER BY ak.created_at DESC
+  `).all(...params);
+  res.json({ api_keys: keys });
+});
+
+router.delete('/api-keys/:id', superadminOnly, (req, res) => {
+  const keyId = Number(req.params.id);
+  if (!keyId) return res.status(400).json({ error: 'Invalid key id' });
+  const key = db.prepare('SELECT * FROM api_keys WHERE id = ? AND revoked_at IS NULL').get(keyId);
+  if (!key) return res.status(404).json({ error: 'API key not found or already revoked' });
+  db.prepare('UPDATE api_keys SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?').run(keyId);
+  logAudit(req.user.id, 'admin.api_key_revoke', 'api_keys', keyId, { organization_id: key.organization_id }, req.ip);
+  res.json({ ok: true });
+});
+
 module.exports = router;

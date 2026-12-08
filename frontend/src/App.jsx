@@ -49,6 +49,7 @@ import AdminBikeDetail from './pages/admin/BikeDetail';
 import AdminPayments from './pages/admin/Payments';
 import AdminNotifications from './pages/admin/Notifications';
 import AdminUsers from './pages/admin/Users';
+import AdminApiKeys from './pages/admin/ApiKeys';
 import AdminAuditLogs from './pages/admin/AuditLogs';
 import AdminStrategyReport from './pages/admin/StrategyReport';
 import AdminImports from './pages/admin/Imports';
@@ -173,6 +174,7 @@ export default function App() {
           <Route path="tracking" element={<AdminTracking />} />
           <Route path="workshop" element={<AdminWorkshop />} />
           <Route path="users" element={<AdminUsers />} />
+          <Route path="api-keys" element={<AdminApiKeys />} />
           <Route path="audit" element={<AdminAuditLogs />} />
         </Route>
 

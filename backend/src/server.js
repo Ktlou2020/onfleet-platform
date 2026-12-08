@@ -211,7 +211,29 @@ if (superadminBootstrap?.skipped) {
 
 if (process.env.NODE_ENV !== 'test') {
   require('./services/webhookDispatch');
-  require('./migrations/trackingPgSchema').runTrackingSchema().then(() => {
+  require('./migrations/trackingPgSchema').runTrackingSchema().then(async () => {
+    // Backfill last_known_lat/lng from Postgres for bikes where SQLite has null
+    // (restores positions lost after a volume rollback)
+    try {
+      const pgDb = require('./pgDb');
+      const db   = require('./db');
+      const nullBikes = db.prepare(`SELECT id FROM bikes WHERE last_known_lat IS NULL`).all();
+      if (nullBikes.length) {
+        const ids = nullBikes.map(b => b.id);
+        const { rows } = await pgDb.query(
+          `SELECT DISTINCT ON (bike_id) bike_id, lat, lng, recorded_at
+           FROM gps_pings WHERE bike_id = ANY($1)
+           ORDER BY bike_id, recorded_at DESC`,
+          [ids]
+        );
+        const stmt = db.prepare(`UPDATE bikes SET last_known_lat=?, last_known_lng=?, last_location_at=? WHERE id=? AND last_known_lat IS NULL`);
+        let restored = 0;
+        for (const r of rows) { stmt.run(r.lat, r.lng, r.recorded_at, r.bike_id); restored++; }
+        if (restored) console.log(`[startup] Restored GPS positions for ${restored} bikes from Postgres`);
+      }
+    } catch (e) {
+      console.error('[startup] GPS position backfill failed:', e.message);
+    }
     require('./services/scheduler').start();
     const TCP_PORT = Number(process.env.TELTONIKA_TCP_PORT || 5000);
     require('./tcp/teltonikaServer').start(TCP_PORT);

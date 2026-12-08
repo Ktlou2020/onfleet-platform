@@ -5,6 +5,7 @@ const asyncRouter = require('../utils/asyncRouter');
 const { ALERT_SEVERITY, ALL_ALERT_TYPES } = require('../constants/alertTypes');
 const { alertContact } = require('../services/alertContact');
 const poolFinance = require('../services/poolFinance');
+const { zoneShape, attachZones } = require('../services/zoneDetail');
 
 const router = asyncRouter(express.Router());
 
@@ -176,6 +177,48 @@ router.get('/event-types', (req, res) => {
   });
 });
 
+// ── Geofences ───────────────────────────────────────────────────────────────
+// The zones themselves, so a control room can draw what a zone alert refers to
+// and see which vehicles are inside each one right now. Platform-only: zones
+// are drawn by OnFleet across the whole estate, not per fleet owner.
+router.get('/geofences', async (req, res) => {
+  if (platformOnly(req, res)) return;
+  const includeInactive = req.query.active === 'false';
+  const { rows: fences } = await pgDb.query(
+    `SELECT id, name, lat, lng, radius_m, zone_type, color, polygon_coords, bike_id, active, created_at
+       FROM geofences
+      WHERE $1 OR active = TRUE
+      ORDER BY zone_type ASC, name ASC, id ASC`, [includeInactive]);
+
+  const { rows: inside } = await pgDb.query(
+    `SELECT gs.geofence_id, gs.bike_id, gs.updated_at
+       FROM geofence_states gs
+       JOIN bikes b ON b.id = gs.bike_id AND b.workshop_only = FALSE
+      WHERE gs.inside = TRUE AND gs.geofence_id = ANY($1)
+      ORDER BY gs.updated_at ASC`, [fences.map((f) => f.id)]);
+  const insideByFence = new Map();
+  for (const s of inside) {
+    if (!insideByFence.has(s.geofence_id)) insideByFence.set(s.geofence_id, []);
+    insideByFence.get(s.geofence_id).push({ vehicle_id: s.bike_id, entered_at: s.updated_at });
+  }
+
+  res.json({
+    count: fences.length,
+    geofences: fences.map((f) => ({
+      id: f.id,
+      name: f.name,
+      zone_type: f.zone_type || 'standard',
+      color: f.color || null,
+      ...zoneShape(f),
+      // Set when the zone applies to one vehicle only rather than the fleet.
+      pinned_vehicle_id: f.bike_id || null,
+      active: f.active,
+      created_at: f.created_at,
+      vehicles_inside: insideByFence.get(f.id) || [],
+    })),
+  });
+});
+
 // ── Alerts (pull) ───────────────────────────────────────────────────────────
 // Complements the webhook push: lets an integrator backfill after downtime or
 // reconcile what they think they received against what we actually raised.
@@ -208,9 +251,13 @@ router.get('/alerts', async (req, res) => {
       ORDER BY ta.created_at DESC, ta.id DESC
       LIMIT $1`, params);
 
+  const details = await attachZones(rows.map((r) => {
+    try { return JSON.parse(r.payload || '{}'); } catch { return {}; }
+  }));
+
   res.json({
     count: rows.length,
-    alerts: rows.map((r) => {
+    alerts: rows.map((r, i) => {
       // Same rule as webhook deliveries: which OnFleet number to call, decided
       // by when the alert happened.
       const contact = alertContact(r.created_at);
@@ -224,7 +271,7 @@ router.get('/alerts', async (req, res) => {
       vehicle: r.bike_id ? { id: r.bike_id, registration: r.registration, make: r.make, model: r.model } : null,
       contact,
       driver: r.rider_name ? { name: r.rider_name, phone: contact.phone } : null,
-      detail: (() => { try { return JSON.parse(r.payload || '{}'); } catch { return {}; } })(),
+      detail: details[i],
       };
     }),
   });

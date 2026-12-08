@@ -19,6 +19,7 @@
 const crypto = require('crypto');
 const pgDb = require('../pgDb');
 const { alertContact } = require('./alertContact');
+const { attachZones } = require('./zoneDetail');
 const { MAX_ROUNDS } = require('../constants/alertEscalation');
 const trackingEvents = require('../trackingEvents');
 
@@ -54,6 +55,9 @@ async function buildEventBody(alert) {
   let detail = {};
   try { detail = typeof alert.payload === 'string' ? JSON.parse(alert.payload || '{}') : (alert.payload || {}); }
   catch { detail = {}; }
+  // A zone alert says where the zone is. Losing the lookup must not cost the
+  // alert itself, so a failure here sends it without.
+  [detail] = await attachZones([detail]).catch(() => [detail]);
 
   // The number the control room should call: OnFleet's office line during
   // office hours, the after-hours line otherwise. It replaces the rider's own

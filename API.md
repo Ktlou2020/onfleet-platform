@@ -140,6 +140,45 @@ build your event mapping up front rather than discovering names by observation.
 { "count": 20, "event_types": [ { "type": "panic", "severity": "critical" } ] }
 ```
 
+### `GET /geofences` — zones *(platform-only)*
+
+Every zone the platform watches, where it is, and which vehicles are inside it
+right now. Zone alarms (`geofence_enter`, `geofence_exit`, `danger_zone_enter`,
+`danger_zone_exit`, `engine_cut_auto`) refer to a zone by `detail.geofence_id`,
+which is the `id` here.
+
+| Parameter | Description |
+|---|---|
+| `active` | `false` to include zones that have been switched off; omitted, only live zones are returned |
+
+```json
+{
+  "count": 1,
+  "geofences": [
+    {
+      "id": 4,
+      "name": "Cosmo City 1",
+      "zone_type": "danger",
+      "color": "#E53935",
+      "center": { "lat": -26.0359, "lng": 27.932 },
+      "radius_m": 620,
+      "polygon_coords": null,
+      "pinned_vehicle_id": null,
+      "active": true,
+      "created_at": "2026-08-03T19:52:11.000Z",
+      "vehicles_inside": [ { "vehicle_id": 2, "entered_at": "2026-12-08T10:00:00.000Z" } ]
+    }
+  ]
+}
+```
+
+A zone is a circle (`center` + `radius_m`) unless `polygon_coords` is set, in
+which case it is that outline — an array of `[lat, lng]` points — and `center`
+is only its midpoint. `zone_type` is one of `standard`, `safe`, `warning` or
+`danger`; a vehicle that stays inside a `danger` zone has its engine cut.
+`pinned_vehicle_id` is set when a zone applies to one vehicle only.
+`vehicle_id` is the `id` from `GET /vehicles`.
+
 ### `GET /alerts` — alarm history *(platform-only)*
 
 Pull alarms that have already been raised. Complements the webhook: use it to
@@ -355,6 +394,22 @@ X-OnFleet-Signature: sha256=<hmac>
 `detail` varies by event type — it carries the specifics of that alarm (speed
 and limit for `speeding`, zone name for geofence events, battery millivolts for
 `low_battery`, risk score and reasons for `theft_risk`, and so on).
+
+An alarm about a zone also says where the zone is, so it can be drawn without
+a second request. The same `zone` block appears in `GET /alerts`:
+
+```json
+"detail": {
+  "geofence_id": 4,
+  "geofence_name": "Cosmo City 1",
+  "zone_type": "danger",
+  "lat": -26.0361, "lng": 27.9318,
+  "metres_inside": 112,
+  "zone": { "center": { "lat": -26.0359, "lng": 27.932 }, "radius_m": 620, "polygon_coords": null }
+}
+```
+
+`zone` is omitted if the zone has since been deleted.
 
 ### Verifying the signature
 

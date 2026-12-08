@@ -130,6 +130,47 @@ router.get('/event-types', (req, res) => {
   res.json({ count: EVENT_TYPES.length, event_types: EVENT_TYPES });
 });
 
+// GET /v1/geofences — all geofences with current vehicle states (platform only; Postgres)
+router.get('/geofences', platformOnly, async (req, res) => {
+  try {
+    const activeOnly = req.query.active !== 'false';
+    const { rows: fences } = await pgDb.query(
+      `SELECT id, name, lat, lng, radius_m, zone_type, color, polygon_coords, bike_id, active, created_at
+       FROM geofences
+       ${activeOnly ? 'WHERE active = TRUE' : ''}
+       ORDER BY zone_type, name`
+    );
+    // For each geofence, attach current vehicles inside it
+    const { rows: states } = await pgDb.query(
+      `SELECT gs.geofence_id, gs.bike_id, gs.updated_at
+       FROM geofence_states gs
+       WHERE gs.inside = TRUE`
+    );
+    const statesByFence = {};
+    for (const s of states) {
+      if (!statesByFence[s.geofence_id]) statesByFence[s.geofence_id] = [];
+      statesByFence[s.geofence_id].push({ vehicle_id: s.bike_id, entered_at: s.updated_at });
+    }
+    const geofences = fences.map(f => ({
+      id: f.id,
+      name: f.name,
+      zone_type: f.zone_type || 'standard',
+      color: f.color || null,
+      center: { lat: f.lat, lng: f.lng },
+      radius_m: f.radius_m,
+      polygon_coords: f.polygon_coords || null,
+      pinned_vehicle_id: f.bike_id || null,
+      active: f.active,
+      created_at: f.created_at,
+      vehicles_inside: statesByFence[f.id] || [],
+    }));
+    res.json({ count: geofences.length, geofences });
+  } catch (err) {
+    console.error('[GET /v1/geofences]', err.message);
+    res.status(500).json({ error: 'Failed to fetch geofences' });
+  }
+});
+
 // GET /v1/alerts — alarm history (platform only; Postgres)
 router.get('/alerts', platformOnly, async (req, res) => {
   try {

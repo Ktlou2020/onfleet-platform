@@ -16,8 +16,8 @@ const pool = process.env.DATABASE_URL
       connectionString: process.env.DATABASE_URL,
       ssl,
       max: 10,
-      idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 5_000,
+      idleTimeoutMillis: 600_000,
+      connectionTimeoutMillis: 30_000,
     })
   : null;
 

@@ -92,9 +92,6 @@ async function runTrackingSchema() {
       )
     `);
     await pgDb.query(`
-      CREATE INDEX IF NOT EXISTS idx_trips_bike_started ON trips(bike_id, started_at DESC)
-    `);
-    await pgDb.query(`
       CREATE TABLE IF NOT EXISTS tracking_alerts (
         id              SERIAL PRIMARY KEY,
         bike_id         INTEGER,
@@ -176,6 +173,13 @@ async function runTrackingSchema() {
          WHERE NOT EXISTS (SELECT 1 FROM geofences WHERE name=$1 AND zone_type='warning')`,
         [z.name, z.lat, z.lng, z.radius_m]
       );
+    }
+
+    // Last and non-fatal: a lock wait on a busy table must not abort the schema setup above
+    try {
+      await pgDb.query(`CREATE INDEX IF NOT EXISTS idx_trips_bike_started ON trips(bike_id, started_at DESC)`);
+    } catch (err) {
+      console.error('[pgDb] trips index not created (will retry next start):', err.message);
     }
 
     console.log('[pgDb] Tracking schema ready');

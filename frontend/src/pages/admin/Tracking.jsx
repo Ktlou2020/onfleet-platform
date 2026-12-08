@@ -579,6 +579,15 @@ export default function Tracking({ readOnly = false }) {
   const [previewTripId, setPreviewTripId] = useState(null);
   const [previewRoute,  setPreviewRoute]  = useState([]);
 
+  // ── curfew ───────────────────────────────────────────────────────
+  const [curfewStatus,     setCurfewStatus]     = useState(null);
+  const [curfewExclusions, setCurfewExclusions] = useState([]);
+  const [curfewLoading,    setCurfewLoading]    = useState(false);
+  const [curfewAddBikeId,  setCurfewAddBikeId]  = useState(null);
+  const [curfewAddNotes,   setCurfewAddNotes]   = useState('');
+  const [curfewAddSaving,  setCurfewAddSaving]  = useState(false);
+  const [curfewTriggering, setCurfewTriggering] = useState(null);
+
   const selectedRef         = useRef(null);
   const mountedRef          = useRef(true);
   const geocodeVersionRef   = useRef(0);
@@ -663,6 +672,49 @@ export default function Tracking({ readOnly = false }) {
       setAlerts(data);
     } catch { /* silent */ }
   }, []);
+
+  const loadCurfew = useCallback(async () => {
+    setCurfewLoading(true);
+    try {
+      const { data } = await api.get('/admin/curfew/status');
+      setCurfewStatus(data);
+      setCurfewExclusions(data.excluded_bikes || []);
+    } catch { toast.error('Could not load curfew status'); }
+    finally { setCurfewLoading(false); }
+  }, []);
+
+  const addCurfewExclusion = useCallback(async () => {
+    if (!curfewAddBikeId) return toast.error('Select a bike first');
+    setCurfewAddSaving(true);
+    try {
+      await api.post('/admin/curfew/excluded', { bike_id: curfewAddBikeId, notes: curfewAddNotes.trim() || undefined });
+      toast.success('Bike added to curfew exclusions');
+      setCurfewAddBikeId(null);
+      setCurfewAddNotes('');
+      await loadCurfew();
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to add exclusion'); }
+    finally { setCurfewAddSaving(false); }
+  }, [curfewAddBikeId, curfewAddNotes, loadCurfew]);
+
+  const removeCurfewExclusion = useCallback(async (bikeId) => {
+    try {
+      await api.delete(`/admin/curfew/excluded/${bikeId}`);
+      toast.success('Bike removed from exclusions');
+      setCurfewExclusions(prev => prev.filter(e => e.bike_id !== bikeId));
+      setCurfewStatus(prev => prev ? { ...prev, excluded_bikes: (prev.excluded_bikes || []).filter(e => e.bike_id !== bikeId) } : prev);
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed'); }
+  }, []);
+
+  const triggerCurfew = useCallback(async (action) => {
+    if (!window.confirm(`${action === 'start' ? 'Cut all bike engines now (test)?' : 'Restore all bike engines now?'}\n\nThis sends real hardware commands to all non-excluded online devices.`)) return;
+    setCurfewTriggering(action);
+    try {
+      await api.post('/admin/curfew/trigger', { action });
+      toast.success(action === 'start' ? 'Curfew start triggered — engines being cut' : 'Curfew end triggered — engines being restored');
+      setTimeout(loadCurfew, 1500);
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed'); }
+    finally { setCurfewTriggering(null); }
+  }, [loadCurfew]);
 
   const openAlertSettings = useCallback(async (deviceId = null) => {
     try {
@@ -1270,7 +1322,8 @@ export default function Tracking({ readOnly = false }) {
             {[
               ['devices',   'Devices',    null],
               ['alerts',    'Alerts',     alertsUnread || null],
-              ['geofences', 'Geofences',  null],
+              ['geofences', 'Zones',      null],
+              ['curfew',    'Curfew',     null],
             ].map(([tab, label, badge]) => (
               <button
                 key={tab}
@@ -1278,6 +1331,7 @@ export default function Tracking({ readOnly = false }) {
                   setSideTab(tab);
                   if (tab === 'alerts') { setAlertsUnread(0); loadAlerts(); }
                   if (tab === 'geofences') loadGeofences();
+                  if (tab === 'curfew') loadCurfew();
                 }}
                 style={{
                   flex: 1, padding: '6px 2px 7px', fontSize: 11,
@@ -1497,6 +1551,144 @@ export default function Tracking({ readOnly = false }) {
             <button className="btn btn-sm btn-secondary" onClick={() => downloadGeofencesCsv(geofences)} disabled={geofences.length === 0} title="Download CSV"><Download size={11} /></button>
             {!readOnly && <button className="btn btn-sm btn-primary" onClick={() => setShowGeoForm(true)}><Plus size={11} /> Add</button>}
           </div>
+        </>}
+
+        {/* ── Curfew tab ───────────────────────────────────────────── */}
+        {sideTab === 'curfew' && <>
+          <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--border)', background: 'var(--surface-2)', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Moon size={12} style={{ color: '#7c3aed' }} />
+            <span style={{ fontSize: 11, color: 'var(--muted)', flex: 1 }}>Night curfew</span>
+            <button className="btn btn-sm btn-secondary" onClick={loadCurfew} disabled={curfewLoading}><RefreshCw size={11} /></button>
+          </div>
+
+          <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
+
+            {/* Status card */}
+            {curfewStatus ? (
+              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                  <Moon size={14} style={{ color: '#7c3aed' }} />
+                  <span style={{ fontWeight: 700, fontSize: 12 }}>Curfew Status</span>
+                  <span style={{
+                    fontSize: 10, fontWeight: 700, padding: '1px 7px', borderRadius: 10,
+                    background: curfewStatus.active ? '#7c3aed' : 'var(--surface-2)',
+                    color: curfewStatus.active ? '#fff' : 'var(--muted)',
+                    border: curfewStatus.active ? 'none' : '1px solid var(--border)',
+                  }}>{curfewStatus.active ? 'ACTIVE' : 'INACTIVE'}</span>
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.7 }}>
+                  <div>Window: <strong style={{ color: 'var(--text)' }}>{curfewStatus.curfew_window || '00:00 – 04:00 SAST'}</strong></div>
+                  <div>Speed threshold: <strong style={{ color: 'var(--text)' }}>{curfewStatus.speed_threshold_kmh} km/h</strong></div>
+                  {curfewStatus.active && curfewStatus.pending_cuts > 0 && (
+                    <div style={{ marginTop: 4 }}>
+                      <span style={{ color: '#f97316', fontWeight: 600 }}>⏳ {curfewStatus.pending_cuts} bike{curfewStatus.pending_cuts !== 1 ? 's' : ''} pending cut</span>
+                      <span style={{ color: 'var(--muted)', marginLeft: 4 }}>(moving &gt; {curfewStatus.speed_threshold_kmh} km/h)</span>
+                    </div>
+                  )}
+                </div>
+
+                {!readOnly && (
+                  <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+                    <button
+                      className="btn btn-sm"
+                      style={{ flex: 1, fontSize: 11, background: '#7c3aed', color: '#fff', border: 'none', opacity: curfewTriggering ? 0.6 : 1 }}
+                      disabled={!!curfewTriggering}
+                      onClick={() => triggerCurfew('start')}
+                    >
+                      <ZapOff size={11} style={{ marginRight: 4 }} />
+                      {curfewTriggering === 'start' ? 'Cutting…' : 'Test: Cut all'}
+                    </button>
+                    <button
+                      className="btn btn-sm btn-secondary"
+                      style={{ flex: 1, fontSize: 11, opacity: curfewTriggering ? 0.6 : 1 }}
+                      disabled={!!curfewTriggering}
+                      onClick={() => triggerCurfew('end')}
+                    >
+                      <Zap size={11} style={{ marginRight: 4 }} />
+                      {curfewTriggering === 'end' ? 'Restoring…' : 'Test: Restore all'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : curfewLoading ? (
+              <div style={{ textAlign: 'center', padding: 24, color: 'var(--muted)', fontSize: 12 }}>Loading…</div>
+            ) : (
+              <div style={{ textAlign: 'center', padding: 24, color: 'var(--muted)', fontSize: 12 }}>
+                Click refresh to load curfew status
+              </div>
+            )}
+
+            {/* Exclusions list */}
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text)' }}>Excluded bikes</span>
+                <span style={{ fontSize: 10, color: 'var(--muted)' }}>({curfewExclusions.length})</span>
+              </div>
+
+              {curfewExclusions.length === 0 ? (
+                <div style={{ fontSize: 11, color: 'var(--muted)', fontStyle: 'italic', padding: '6px 0' }}>
+                  No bikes excluded — all bikes will be cut during curfew
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {curfewExclusions.map(ex => (
+                    <div key={ex.bike_id} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '7px 10px', display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12, fontWeight: 600 }}>{ex.registration}</div>
+                        <div style={{ fontSize: 10, color: 'var(--muted)' }}>{ex.make} {ex.model}</div>
+                        {ex.notes && <div style={{ fontSize: 10, color: 'var(--muted)', marginTop: 2, fontStyle: 'italic' }}>{ex.notes}</div>}
+                        <div style={{ fontSize: 9, color: 'var(--muted)', marginTop: 2 }}>
+                          {ex.excluded_by_name ? `By ${ex.excluded_by_name} · ` : ''}{ex.created_at ? fmtSASTshort(ex.created_at) : ''}
+                        </div>
+                      </div>
+                      {!readOnly && (
+                        <button
+                          className="btn btn-sm"
+                          style={{ padding: '2px 6px', fontSize: 10, color: '#ef4444', border: '1px solid #ef4444', background: 'transparent', flexShrink: 0 }}
+                          onClick={() => removeCurfewExclusion(ex.bike_id)}
+                          title="Remove from exclusions"
+                        >
+                          <X size={10} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Add exclusion form */}
+            {!readOnly && (
+              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: 10 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 8, color: 'var(--text)' }}>Add exclusion</div>
+                <BikeCombobox bikes={bikes} value={curfewAddBikeId} onChange={setCurfewAddBikeId} />
+                <input
+                  className="input"
+                  style={{ marginTop: 6, fontSize: 12 }}
+                  placeholder="Notes (optional)"
+                  value={curfewAddNotes}
+                  onChange={e => setCurfewAddNotes(e.target.value)}
+                />
+                <button
+                  className="btn btn-sm btn-primary"
+                  style={{ marginTop: 8, width: '100%', fontSize: 12 }}
+                  onClick={addCurfewExclusion}
+                  disabled={!curfewAddBikeId || curfewAddSaving}
+                >
+                  {curfewAddSaving ? 'Adding…' : <><Plus size={11} /> Add to exclusions</>}
+                </button>
+              </div>
+            )}
+
+            <div style={{ fontSize: 10, color: 'var(--muted)', lineHeight: 1.6, padding: '0 2px' }}>
+              Excluded bikes will <strong>not</strong> have their engines cut during the 00:00–04:00 curfew window.
+              The curfew runs automatically at 00:00 SAST and engines are restored at 04:00 SAST.
+              If a bike is moving &gt; {curfewStatus?.speed_threshold_kmh ?? 20} km/h at cut time, the cut is deferred until it slows down.
+            </div>
+          </div>
+        </>}
+
+        {sideTab === 'geofences' && <>
           <div style={{ flex: 1, overflowY: 'auto' }}>
             {geofences.length === 0 ? (
               <div style={{ padding: '40px 20px', textAlign: 'center' }}>

@@ -2993,11 +2993,10 @@ const teltonikaServer = require('../tcp/teltonikaServer');
 const trackingEvents  = require('../trackingEvents');
 const pgDb            = require('../pgDb');
 
-const FLEET_ENGINE_CUT  = { FMB920: 'setdigout 1 1', FMC920: 'setdigout 1 1', FMB965: 'setdigout 2 1', other: 'setdigout 1 1' };
-const FLEET_ENGINE_REST = { FMB920: 'setdigout 1 0', FMC920: 'setdigout 1 0', FMB965: 'setdigout 2 0', other: 'setdigout 1 0' };
+const { cutCommandForModel, restoreCommandForModel } = require('../services/engineCommands');
 const FLEET_TRACKING_PRESETS = {
-  cut_engine:     (model) => FLEET_ENGINE_CUT[model]  || FLEET_ENGINE_CUT.other,
-  restore_engine: (model) => FLEET_ENGINE_REST[model] || FLEET_ENGINE_REST.other,
+  cut_engine:     cutCommandForModel,
+  restore_engine: restoreCommandForModel,
   get_info:   () => 'getinfo',
   get_status: () => 'getstatus',
 };

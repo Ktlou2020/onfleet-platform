@@ -177,6 +177,7 @@ const STATUS_ICON = {
   sent:      <Clock size={12} style={{ color: '#4FA8E0' }} />,
   delivered: <CheckCircle size={12} style={{ color: '#22c55e' }} />,
   failed:    <XCircle size={12} style={{ color: '#ef4444' }} />,
+  expired:   <Clock size={12} style={{ color: 'var(--muted)' }} />,
 };
 
 const ALERT_LABELS = {
@@ -386,10 +387,15 @@ const CMD_LABEL_MAP = {
   'getstatus':      'Connection Status',
   'getver':         'Firmware Version',
   'getparam 2004':  'Server Domain',
-  'setdigout 1 1':  'Cut Engine',
-  'setdigout 1 0':  'Restore Engine',
-  'setdigout 2 1':  'Cut Engine',
-  'setdigout 2 0':  'Restore Engine',
+  'setdigout 1':    'Cut Engine',
+  'setdigout 0':    'Restore Engine',
+  'setdigout ?1':   'Cut Engine',
+  'setdigout ?0':   'Restore Engine',
+  // Mis-encoded forms sent before the syntax fix, labelled by what the device actually did
+  'setdigout 1 1':  'Cut Engine (old syntax — held 1 s only)',
+  'setdigout 1 0':  'Restore Engine (old syntax — cut instead)',
+  'setdigout 2 1':  'Cut Engine (old syntax — rejected)',
+  'setdigout 2 0':  'Restore Engine (old syntax — rejected)',
 };
 function getCmdLabel(raw) { return CMD_LABEL_MAP[String(raw || '').trim()] || raw || '—'; }
 
@@ -2511,7 +2517,7 @@ export default function Tracking({ readOnly = false }) {
                         {STATUS_ICON[c.status] || <AlertCircle size={12} />}
                         <span style={{ fontSize: 12, fontWeight: 600, flex: 1 }}>{getCmdLabel(c.command)}</span>
                         <span style={{ fontSize: 10, color: c.status === 'delivered' ? '#22c55e' : c.status === 'failed' ? '#ef4444' : 'var(--muted)', fontWeight: 600, flexShrink: 0 }}>
-                          {c.status === 'delivered' ? 'Delivered' : c.status === 'sent' ? 'Sent' : c.status === 'pending' ? 'Queued' : 'Failed'}
+                          {c.status === 'delivered' ? 'Delivered' : c.status === 'sent' ? 'Sent' : c.status === 'pending' ? 'Queued' : c.status === 'expired' ? 'Expired — not sent' : 'Failed'}
                         </span>
                       </div>
                       {c.response && (

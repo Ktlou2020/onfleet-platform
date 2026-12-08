@@ -7,6 +7,7 @@ const pgDb = require('../pgDb');
 const trackingEvents = require('../trackingEvents');
 const geofenceService = require('../services/geofenceService');
 const tripService = require('../services/tripService');
+const { RESTORE_COMMANDS } = require('../services/engineCommands');
 
 // Active TCP connections keyed by IMEI
 const connections = new Map();
@@ -283,6 +284,43 @@ async function storeCommandResponse(imei, response) {
   console.log(`[Teltonika] getgps position stored for ${imei}: ${lat},${lng}`);
 }
 
+// ── Queued engine commands ────────────────────────────────────────────────────
+// A queued cut is only safe while the reason for it is fresh: after an hour it is
+// dropped rather than delivered to a bike that may by then be moving. Restores never expire.
+async function expireStaleCuts(deviceId = null) {
+  const params = [RESTORE_COMMANDS];
+  let sql = `UPDATE tracking_commands SET status='expired'
+             WHERE status='pending' AND command LIKE 'setdigout%' AND NOT (command = ANY($1))
+               AND created_at < NOW() - INTERVAL '1 hour'`;
+  if (deviceId) { params.push(deviceId); sql += ' AND device_id=$2'; }
+  await pgDb.query(sql, params);
+}
+
+// The earlier 'setdigout 1 1' / 'setdigout 1 0' forms treated the second number as a state;
+// devices read it as a timeout, so "cut" lasted 1 s and "restore" latched the cut on.
+async function repairLegacyEngineCommands() {
+  await pgDb.query(
+    `UPDATE tracking_commands SET command = CASE command WHEN 'setdigout 2 0' THEN 'setdigout ?0' ELSE 'setdigout 0' END
+     WHERE status='pending' AND command IN ('setdigout 1 0','setdigout 2 0')`
+  );
+  await pgDb.query(
+    `UPDATE tracking_commands SET status='expired' WHERE status='pending' AND command IN ('setdigout 1 1','setdigout 2 1')`
+  );
+  // Where a mis-encoded restore was the last engine command a device received, it is holding a
+  // cut nobody asked for: queue the real restore.
+  const { rows } = await pgDb.query(
+    `INSERT INTO tracking_commands (device_id, command, status, created_at)
+     SELECT last.device_id, 'setdigout 0', 'pending', NOW() FROM (
+       SELECT DISTINCT ON (device_id) device_id, command, status FROM tracking_commands
+       WHERE command LIKE 'setdigout%' AND created_at > NOW() - INTERVAL '7 days'
+       ORDER BY device_id, created_at DESC, id DESC
+     ) last
+     WHERE last.command = 'setdigout 1 0' AND last.status IN ('sent','delivered')
+     RETURNING device_id`
+  );
+  if (rows.length) console.log(`[Teltonika] Queued engine restore for ${rows.length} device(s) left cut by a mis-encoded restore: ${rows.map(r => r.device_id).join(', ')}`);
+}
+
 // ── Dispatch a command to a connected device ──────────────────────────────────
 function dispatchCommand(socket, imei, cmdId, command) {
   try {
@@ -350,6 +388,7 @@ function handleConnection(socket) {
         await pgDb.query('UPDATE tracking_devices SET connected=TRUE, last_seen_at=NOW() WHERE imei=$1', [imei]);
         console.log(`[Teltonika] + ${imei} (${device.model})`);
         // Flush queued commands
+        await expireStaleCuts(device.id);
         const { rows: pending } = await pgDb.query(
           `SELECT * FROM tracking_commands WHERE device_id=$1 AND status='pending' ORDER BY created_at ASC`,
           [device.id]
@@ -436,6 +475,7 @@ function start(port) {
   _tcpPort = port;
   // Hydrate open trips from Postgres before accepting connections
   tripService.hydrateOpenTrips().catch(console.error);
+  repairLegacyEngineCommands().catch((err) => console.error('[Teltonika] legacy engine command repair failed:', err.message));
 
   const server = net.createServer(handleConnection);
   server.listen(port, () => console.log(`📡 Teltonika TCP server on :${port}`));
@@ -489,5 +529,7 @@ async function checkOfflineDevices() {
 }
 
 setInterval(checkOfflineDevices, 10 * 60_000);
+// So command history shows a dropped cut as expired even if the device never reconnects
+setInterval(() => expireStaleCuts().catch((err) => console.error('[Teltonika] cut expiry sweep failed:', err.message)), 5 * 60_000);
 
 module.exports = { start, sendCommand, getConnectedIMEIs, sendWakePacket, trackingEvents };

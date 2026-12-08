@@ -9,11 +9,10 @@ const teltonikaServer = require('../tcp/teltonikaServer');
 const trackingEvents = require('../trackingEvents');
 const wrap = fn => (req, res, next) => fn(req, res, next).catch(next);
 
-const ENGINE_CUT_CMD  = { FMB920: 'setdigout 1 1', FMC920: 'setdigout 1 1', FMB965: 'setdigout 2 1', other: 'setdigout 1 1' };
-const ENGINE_REST_CMD = { FMB920: 'setdigout 1 0', FMC920: 'setdigout 1 0', FMB965: 'setdigout 2 0', other: 'setdigout 1 0' };
+const { cutCommandForModel, restoreCommandForModel } = require('../services/engineCommands');
 const PRESET_COMMANDS = {
-  cut_engine:     (model) => ENGINE_CUT_CMD[model]  || ENGINE_CUT_CMD.other,
-  restore_engine: (model) => ENGINE_REST_CMD[model] || ENGINE_REST_CMD.other,
+  cut_engine:     cutCommandForModel,
+  restore_engine: restoreCommandForModel,
   get_gps:        () => 'getgps',
   fota_connect:   () => 'fota connect',
   get_info:       () => 'getinfo',

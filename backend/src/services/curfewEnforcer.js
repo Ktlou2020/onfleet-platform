@@ -5,20 +5,7 @@ const pgDb = require('../pgDb');
 const teltonikaServer = require('../tcp/teltonikaServer');
 const trackingEvents = require('../trackingEvents');
 
-// FMB920 (2G): positional DOUT — "setdigout 1" = DOUT1 on, "setdigout 0" = off
-// FMC920 (4G Cat-M1/NB-IoT): output-id + state — "setdigout 1 1" = DOUT1 on, "setdigout 1 0" = off
-const ENGINE_CUT_CMD = {
-  FMB920: 'setdigout 1',
-  FMC920: 'setdigout 1 1',
-  FMB965: 'setdigout 2 1',
-  other:  'setdigout 1 1',
-};
-const ENGINE_REST_CMD = {
-  FMB920: 'setdigout 0',
-  FMC920: 'setdigout 1 0',
-  FMB965: 'setdigout 2 0',
-  other:  'setdigout 1 0',
-};
+const { cutCommandForModel, restoreCommandForModel } = require('./engineCommands');
 
 const CURFEW_SPEED_THRESHOLD = 20; // km/h — don't cut while moving faster than this
 
@@ -53,9 +40,7 @@ async function getLatestSpeed(bikeId) {
 }
 
 async function queueAndSend(deviceId, imei, model, commandType) {
-  const cmd = commandType === 'cut'
-    ? (ENGINE_CUT_CMD[model]  || ENGINE_CUT_CMD.other)
-    : (ENGINE_REST_CMD[model] || ENGINE_REST_CMD.other);
+  const cmd = commandType === 'cut' ? cutCommandForModel(model) : restoreCommandForModel(model);
   const { rows } = await pgDb.query(
     `INSERT INTO tracking_commands (device_id, command, created_by) VALUES ($1,$2,NULL) RETURNING id`,
     [deviceId, cmd]

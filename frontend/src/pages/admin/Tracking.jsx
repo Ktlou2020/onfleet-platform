@@ -1569,12 +1569,43 @@ export default function Tracking({ readOnly = false }) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                   <Moon size={14} style={{ color: '#7c3aed' }} />
                   <span style={{ fontWeight: 700, fontSize: 12 }}>Curfew Status</span>
-                  <span style={{
-                    fontSize: 10, fontWeight: 700, padding: '1px 7px', borderRadius: 10,
-                    background: curfewStatus.active ? '#7c3aed' : 'var(--surface-2)',
-                    color: curfewStatus.active ? '#fff' : 'var(--muted)',
-                    border: curfewStatus.active ? 'none' : '1px solid var(--border)',
-                  }}>{curfewStatus.active ? 'ACTIVE' : 'INACTIVE'}</span>
+                  <div style={{ marginLeft: 'auto' }}>
+                    {!readOnly ? (
+                      <button
+                        onClick={() => triggerCurfew(curfewStatus.active ? 'end' : 'start')}
+                        disabled={!!curfewTriggering}
+                        title={curfewStatus.active ? 'Click to restore all engines' : 'Click to cut all engines'}
+                        style={{
+                          fontSize: 10, fontWeight: 700, padding: '3px 10px', borderRadius: 20,
+                          background: curfewStatus.active ? '#7c3aed' : 'transparent',
+                          color: curfewStatus.active ? '#fff' : 'var(--muted)',
+                          border: `2px solid ${curfewStatus.active ? '#7c3aed' : 'var(--border)'}`,
+                          cursor: curfewTriggering ? 'not-allowed' : 'pointer',
+                          display: 'flex', alignItems: 'center', gap: 5,
+                          transition: 'all 0.2s',
+                          opacity: curfewTriggering ? 0.6 : 1,
+                        }}
+                      >
+                        {curfewTriggering ? (
+                          <RefreshCw size={9} style={{ animation: 'spin 1s linear infinite' }} />
+                        ) : curfewStatus.active ? (
+                          <ZapOff size={9} />
+                        ) : (
+                          <Zap size={9} />
+                        )}
+                        {curfewTriggering
+                          ? (curfewTriggering === 'start' ? 'Cutting…' : 'Restoring…')
+                          : (curfewStatus.active ? 'ACTIVE' : 'INACTIVE')}
+                      </button>
+                    ) : (
+                      <span style={{
+                        fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 10,
+                        background: curfewStatus.active ? '#7c3aed' : 'var(--surface-2)',
+                        color: curfewStatus.active ? '#fff' : 'var(--muted)',
+                        border: curfewStatus.active ? 'none' : '1px solid var(--border)',
+                      }}>{curfewStatus.active ? 'ACTIVE' : 'INACTIVE'}</span>
+                    )}
+                  </div>
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.7 }}>
                   <div>Window: <strong style={{ color: 'var(--text)' }}>{curfewStatus.curfew_window || '00:00 – 04:00 SAST'}</strong></div>
@@ -1586,29 +1617,6 @@ export default function Tracking({ readOnly = false }) {
                     </div>
                   )}
                 </div>
-
-                {!readOnly && (
-                  <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-                    <button
-                      className="btn btn-sm"
-                      style={{ flex: 1, fontSize: 11, background: '#7c3aed', color: '#fff', border: 'none', opacity: curfewTriggering ? 0.6 : 1 }}
-                      disabled={!!curfewTriggering}
-                      onClick={() => triggerCurfew('start')}
-                    >
-                      <ZapOff size={11} style={{ marginRight: 4 }} />
-                      {curfewTriggering === 'start' ? 'Cutting…' : 'Test: Cut all'}
-                    </button>
-                    <button
-                      className="btn btn-sm btn-secondary"
-                      style={{ flex: 1, fontSize: 11, opacity: curfewTriggering ? 0.6 : 1 }}
-                      disabled={!!curfewTriggering}
-                      onClick={() => triggerCurfew('end')}
-                    >
-                      <Zap size={11} style={{ marginRight: 4 }} />
-                      {curfewTriggering === 'end' ? 'Restoring…' : 'Test: Restore all'}
-                    </button>
-                  </div>
-                )}
               </div>
             ) : curfewLoading ? (
               <div style={{ textAlign: 'center', padding: 24, color: 'var(--muted)', fontSize: 12 }}>Loading…</div>

@@ -93,6 +93,35 @@ function getActiveWebhooks(orgId) {
   `).all(orgId);
 }
 
+async function sendTestEvent(webhook) {
+  const now = new Date().toISOString();
+  const payload = {
+    event_id: `test-${Date.now()}`,
+    event_type: 'test',
+    severity: 'low',
+    occurred_at: now,
+    sent_at: now,
+    vehicle: { id: null, registration: 'TEST-123', make: null, model: null, group: null, last_known_position: null },
+    driver: null,
+    detail: {},
+  };
+  const body = JSON.stringify(payload);
+  const signature = sign(webhook.secret, body);
+  const res = await axios.post(webhook.url, body, {
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': 'OnFleet-Webhooks/1',
+      'X-OnFleet-Event': 'test',
+      'X-OnFleet-Event-Id': payload.event_id,
+      'X-OnFleet-Delivery': deliveryCounter++,
+      'X-OnFleet-Signature': signature,
+    },
+    timeout: 10000,
+    validateStatus: () => true,
+  });
+  return { status: res.status, ok: res.status >= 200 && res.status < 300 };
+}
+
 trackingEvents.on('alert', (alert) => {
   if (!alert?.id || !alert?.bike_id) return;
   setImmediate(() => {
@@ -111,4 +140,4 @@ trackingEvents.on('alert', (alert) => {
   });
 });
 
-module.exports = {};
+module.exports = { sendTestEvent };

@@ -1681,6 +1681,19 @@ router.post('/webhooks', superadminOnly, (req, res) => {
   res.json({ id: info.lastInsertRowid, name, url, scope: webhookScope, signing_secret: rawSecret, secret_prefix: prefix });
 });
 
+router.post('/webhooks/:id/test', superadminOnly, async (req, res) => {
+  const id = Number(req.params.id);
+  const hook = db.prepare('SELECT * FROM webhooks WHERE id = ? AND revoked_at IS NULL').get(id);
+  if (!hook) return res.status(404).json({ error: 'Webhook not found or revoked' });
+  try {
+    const { sendTestEvent } = require('../services/webhookDispatch');
+    const result = await sendTestEvent(hook);
+    res.json({ ok: result.ok, http_status: result.status });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err.message });
+  }
+});
+
 router.delete('/webhooks/:id', superadminOnly, (req, res) => {
   const id = Number(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid id' });

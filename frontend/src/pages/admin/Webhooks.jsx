@@ -36,6 +36,24 @@ export default function AdminWebhooks() {
 
   useEffect(() => { load(); }, []);
 
+  const [testing, setTesting] = useState({});
+
+  const sendTest = async (hook) => {
+    setTesting(t => ({ ...t, [hook.id]: true }));
+    try {
+      const res = await api.post(`/admin/webhooks/${hook.id}/test`);
+      if (res.data.ok) {
+        toast.success(`Test delivered — endpoint returned HTTP ${res.data.http_status}`);
+      } else {
+        toast.error(`Endpoint returned HTTP ${res.data.http_status} — check your server logs`);
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not reach endpoint');
+    } finally {
+      setTesting(t => ({ ...t, [hook.id]: false }));
+    }
+  };
+
   const revoke = async (hook) => {
     if (!window.confirm(`Revoke webhook "${hook.name}"? Deliveries will stop immediately.`)) return;
     try {
@@ -232,7 +250,14 @@ export default function AdminWebhooks() {
                   </td>
                   <td>
                     {!h.revoked_at && (
-                      <button className="btn btn-sm btn-danger" onClick={() => revoke(h)}>Revoke</button>
+                      <div className="row" style={{ gap: 6 }}>
+                        <button
+                          className="btn btn-sm btn-secondary"
+                          onClick={() => sendTest(h)}
+                          disabled={testing[h.id]}
+                        >{testing[h.id] ? 'Sending…' : 'Send test'}</button>
+                        <button className="btn btn-sm btn-danger" onClick={() => revoke(h)}>Revoke</button>
+                      </div>
                     )}
                   </td>
                 </tr>

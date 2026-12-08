@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const axios = require('axios');
 const db = require('../db');
+const pgDb = require('../pgDb');
 const trackingEvents = require('../trackingEvents');
 
 const SEVERITY = {
@@ -122,16 +123,41 @@ async function sendTestEvent(webhook) {
   return { status: res.status, ok: res.status >= 200 && res.status < 300 };
 }
 
+async function getZoneDetail(detail) {
+  if (!detail?.geofence_id) return detail;
+  try {
+    const { rows } = await pgDb.query(
+      'SELECT lat, lng, radius_m, polygon_coords FROM geofences WHERE id=$1',
+      [detail.geofence_id]
+    );
+    if (!rows.length) return detail;
+    const z = rows[0];
+    return {
+      ...detail,
+      zone: {
+        center: { lat: z.lat, lng: z.lng },
+        radius_m: z.radius_m,
+        polygon_coords: z.polygon_coords || null,
+      },
+    };
+  } catch {
+    return detail;
+  }
+}
+
 trackingEvents.on('alert', (alert) => {
   if (!alert?.id || !alert?.bike_id) return;
-  setImmediate(() => {
+  setImmediate(async () => {
     try {
       const bike = getBikeInfo(alert.bike_id);
       const orgId = bike?.organization_id ?? null;
       const hooks = getActiveWebhooks(orgId);
       if (!hooks.length) return;
-      const payload = buildPayload(alert, bike);
-      const body = JSON.stringify(payload);
+      const rawPayload = buildPayload(alert, bike);
+      if (alert.alert_type === 'geofence_enter' || alert.alert_type === 'geofence_exit') {
+        rawPayload.detail = await getZoneDetail(rawPayload.detail);
+      }
+      const body = JSON.stringify(rawPayload);
       for (const hook of hooks) {
         const sig = sign(hook.secret, body);
         deliver(hook, body, sig);

@@ -204,9 +204,33 @@ router.get('/alerts', platformOnly, async (req, res) => {
       bikes.forEach(b => { bikesMap[b.id] = b; });
     }
 
-    const alerts = rows.map(r => {
+    const parsedRows = rows.map(r => ({
+      ...r,
+      detail: r.payload ? (typeof r.payload === 'string' ? JSON.parse(r.payload) : r.payload) : {},
+    }));
+
+    // Batch-fetch geofence zone coordinates for geofence_enter/exit alerts
+    const geofenceIds = [...new Set(
+      parsedRows
+        .filter(r => (r.alert_type === 'geofence_enter' || r.alert_type === 'geofence_exit') && r.detail?.geofence_id)
+        .map(r => r.detail.geofence_id)
+    )];
+    const zonesMap = {};
+    if (geofenceIds.length) {
+      const { rows: zones } = await pgDb.query(
+        `SELECT id, lat, lng, radius_m, polygon_coords FROM geofences WHERE id = ANY($1)`,
+        [geofenceIds]
+      );
+      zones.forEach(z => { zonesMap[z.id] = z; });
+    }
+
+    const alerts = parsedRows.map(r => {
       const bike = bikesMap[r.bike_id];
-      const detail = r.payload ? (typeof r.payload === 'string' ? JSON.parse(r.payload) : r.payload) : {};
+      const detail = { ...r.detail };
+      if (detail.geofence_id && zonesMap[detail.geofence_id]) {
+        const z = zonesMap[detail.geofence_id];
+        detail.zone = { center: { lat: z.lat, lng: z.lng }, radius_m: z.radius_m, polygon_coords: z.polygon_coords || null };
+      }
       return {
         id: r.id,
         event_type: r.alert_type,

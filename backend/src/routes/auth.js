@@ -348,7 +348,7 @@ function handleSignupUpload(req, res, next) {
   });
 }
 
-router.post('/signup-complete', handleSignupUpload, async (req, res) => {
+router.post('/signup-complete', handleSignupUpload, requireValidMime(), async (req, res) => {
   try {
     const {
       email, password, full_name, phone, id_number, address, city, province, postal_code,

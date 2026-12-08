@@ -138,6 +138,9 @@ app.get(/^\/uploads\/(.+)$/, (req, res) => {
     absolutePath = regenerated?.absolutePath || null;
   }
   if (!absolutePath) return sendMissingUpload(res, relativePath);
+  // Uploads are user-supplied: never let one run script on this origin.
+  // PDFs are exempt because browsers refuse to open their PDF viewer in a sandboxed document.
+  if (path.extname(absolutePath).toLowerCase() !== '.pdf') res.setHeader('Content-Security-Policy', 'sandbox');
   return res.sendFile(absolutePath);
 });
 app.head(/^\/uploads\/(.+)$/, (req, res) => {
@@ -177,8 +180,11 @@ app.use((req, res, next) => {
 const frontendDist = path.join(__dirname, '../../frontend/dist');
 const frontendIndexPath = path.join(frontendDist, 'index.html');
 if (fs.existsSync(frontendDist)) {
+  // Vite content-hashes everything in /assets, so those files can be cached forever
+  app.use('/assets', express.static(path.join(frontendDist, 'assets'), { immutable: true, maxAge: '1y' }));
   app.use(express.static(frontendDist));
-  app.get(/^\/(?!api|uploads).*/, (req, res, next) => {
+  // A missing /assets file must 404: answering with the HTML shell breaks pages still on the previous build
+  app.get(/^\/(?!api|uploads|assets\/).*/, (req, res, next) => {
     fs.readFile(frontendIndexPath, 'utf8', (error, html) => {
       if (error) return next(error);
       const meta = getShareMeta(req);
@@ -221,9 +227,12 @@ if (process.env.NODE_ENV !== 'test') {
       if (nullBikes.length) {
         const ids = nullBikes.map(b => b.id);
         const { rows } = await pgDb.query(
-          `SELECT DISTINCT ON (bike_id) bike_id, lat, lng, recorded_at
-           FROM gps_pings WHERE bike_id = ANY($1)
-           ORDER BY bike_id, recorded_at DESC`,
+          `SELECT b.bike_id, p.lat, p.lng, p.recorded_at
+           FROM unnest($1::int[]) AS b(bike_id)
+           CROSS JOIN LATERAL (
+             SELECT lat, lng, recorded_at FROM gps_pings
+             WHERE bike_id = b.bike_id ORDER BY recorded_at DESC LIMIT 1
+           ) p`,
           [ids]
         );
         const stmt = db.prepare(`UPDATE bikes SET last_known_lat=?, last_known_lng=?, last_location_at=? WHERE id=? AND last_known_lat IS NULL`);

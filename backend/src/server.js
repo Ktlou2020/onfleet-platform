@@ -210,6 +210,7 @@ if (superadminBootstrap?.skipped) {
 }
 
 if (process.env.NODE_ENV !== 'test') {
+  require('./services/webhookDispatch');
   require('./migrations/trackingPgSchema').runTrackingSchema().then(() => {
     require('./services/scheduler').start();
     const TCP_PORT = Number(process.env.TELTONIKA_TCP_PORT || 5000);

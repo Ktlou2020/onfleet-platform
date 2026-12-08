@@ -698,6 +698,20 @@ CREATE INDEX IF NOT EXISTS idx_collections_actions_org ON collections_actions(or
 CREATE INDEX IF NOT EXISTS idx_api_keys_org ON api_keys(organization_id);
 CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash);
 
+CREATE TABLE IF NOT EXISTS webhooks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  secret TEXT NOT NULL,
+  secret_prefix TEXT NOT NULL,
+  organization_id INTEGER REFERENCES organizations(id),
+  scope TEXT NOT NULL DEFAULT 'organization' CHECK(scope IN ('platform','organization')),
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  revoked_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_webhooks_scope ON webhooks(scope, revoked_at);
+
 CREATE TABLE IF NOT EXISTS tracking_devices (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   imei TEXT UNIQUE NOT NULL,

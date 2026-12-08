@@ -1646,6 +1646,51 @@ router.post('/record-paystack-payment', superadminOnly, (req, res) => {
   res.json({ success: true, payment_id: paymentId, amount: grossAmountZAR, reference: ref, net_to_wallet: grossAmountZAR });
 });
 
+// ─── Webhooks ─────────────────────────────────────────────────────────────────
+
+router.get('/webhooks', adminOnly, (req, res) => {
+  const orgId = req.query.org_id ? Number(req.query.org_id) : null;
+  const where = orgId ? 'WHERE w.organization_id = ?' : '';
+  const params = orgId ? [orgId] : [];
+  const hooks = db.prepare(`
+    SELECT w.id, w.name, w.url, w.secret_prefix, w.scope, w.organization_id,
+           w.created_at, w.revoked_at,
+           o.name AS org_name, u.full_name AS created_by_name
+    FROM webhooks w
+    LEFT JOIN organizations o ON o.id = w.organization_id
+    LEFT JOIN users u ON u.id = w.created_by
+    ${where}
+    ORDER BY w.created_at DESC
+  `).all(...params);
+  res.json({ webhooks: hooks });
+});
+
+router.post('/webhooks', superadminOnly, (req, res) => {
+  const { name, url, organization_id, scope } = req.body;
+  if (!name || !url) return res.status(400).json({ error: 'name and url are required' });
+  try { new URL(url); } catch { return res.status(400).json({ error: 'Invalid URL' }); }
+  if (!url.startsWith('https://')) return res.status(400).json({ error: 'URL must use HTTPS' });
+  const webhookScope = scope === 'platform' ? 'platform' : 'organization';
+  const orgId = webhookScope === 'organization' ? (Number(organization_id) || null) : null;
+  if (webhookScope === 'organization' && !orgId) return res.status(400).json({ error: 'organization_id required for organization-scope webhook' });
+  const rawSecret = `onfleet_whs_${crypto.randomBytes(32).toString('hex')}`;
+  const prefix = rawSecret.slice(0, 16);
+  const info = db.prepare(`INSERT INTO webhooks (name, url, secret, secret_prefix, organization_id, scope, created_by) VALUES (?,?,?,?,?,?,?)`)
+    .run(name, url, rawSecret, prefix, orgId, webhookScope, req.user.id);
+  logAudit(req.user.id, 'admin.webhook_create', 'webhooks', info.lastInsertRowid, { url, scope: webhookScope, organization_id: orgId }, req.ip);
+  res.json({ id: info.lastInsertRowid, name, url, scope: webhookScope, signing_secret: rawSecret, secret_prefix: prefix });
+});
+
+router.delete('/webhooks/:id', superadminOnly, (req, res) => {
+  const id = Number(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid id' });
+  const hook = db.prepare('SELECT * FROM webhooks WHERE id = ? AND revoked_at IS NULL').get(id);
+  if (!hook) return res.status(404).json({ error: 'Webhook not found or already revoked' });
+  db.prepare('UPDATE webhooks SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?').run(id);
+  logAudit(req.user.id, 'admin.webhook_revoke', 'webhooks', id, { url: hook.url }, req.ip);
+  res.json({ ok: true });
+});
+
 // ─── API Keys (admin view across all orgs) ────────────────────────────────────
 
 router.get('/api-keys', (req, res) => {

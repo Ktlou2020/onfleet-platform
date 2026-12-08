@@ -237,7 +237,8 @@ if (process.env.NODE_ENV !== 'test') {
         );
         const stmt = db.prepare(`UPDATE bikes SET last_known_lat=?, last_known_lng=?, last_location_at=? WHERE id=? AND last_known_lat IS NULL`);
         let restored = 0;
-        for (const r of rows) { stmt.run(r.lat, r.lng, r.recorded_at, r.bike_id); restored++; }
+        // pg returns timestamptz as a Date, which SQLite can't bind; store ISO like the ingestion path
+        for (const r of rows) { stmt.run(r.lat, r.lng, new Date(r.recorded_at).toISOString(), r.bike_id); restored++; }
         if (restored) console.log(`[startup] Restored GPS positions for ${restored} bikes from Postgres`);
       }
     } catch (e) {

@@ -9,6 +9,7 @@ const fs = require('fs');
 const rateLimit = require('express-rate-limit');
 
 const UPLOAD_DIRS = require('./uploadPaths');
+const uploadAccess = require('./services/uploadAccess');
 const { brand, isDefault, manifestFor, brandScriptTag } = require('./brand');
 const uploadRoots = [
   UPLOAD_DIRS.base,
@@ -42,14 +43,6 @@ function isPrivateUpload(relativePath) {
   return normalized === 'private' || normalized.startsWith('private/');
 }
 
-function sendMissingUpload(res, relativePath) {
-  return res.status(404).format({
-    'application/json': () => res.json({ error: 'Uploaded file not found', path: `/uploads/${relativePath}` }),
-    'text/html': () => res.send(`<h1>Uploaded file not found</h1><p>The file <code>/uploads/${relativePath}</code> is missing or no longer available on this server.</p>`),
-    default: () => res.type('text/plain').send(`Uploaded file not found: /uploads/${relativePath}`)
-  });
-}
-
 function escapeHtml(value) {
   return String(value || '')
     .replace(/&/g, '&amp;')
@@ -57,6 +50,46 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function sendMissingUpload(res, relativePath) {
+  return res.status(404).format({
+    'application/json': () => res.json({ error: 'Uploaded file not found', path: `/uploads/${relativePath}` }),
+    // The path is whatever the visitor typed: it is escaped, or this page is a
+    // way to run a script of someone else's choosing on the app's own origin.
+    'text/html': () => res.send(`<h1>Uploaded file not found</h1><p>The file <code>/uploads/${escapeHtml(relativePath)}</code> is missing or no longer available on this server.</p>`),
+    default: () => res.type('text/plain').send(`Uploaded file not found: /uploads/${relativePath}`)
+  });
+}
+
+// A protected file asked for without a link that opens it. 403 whether or not
+// the file exists, so this cannot be used to find out what is stored.
+function sendUploadRefused(res, reason) {
+  const expired = reason === 'expired';
+  const message = expired
+    ? 'This link has expired. Go back to the page you opened it from, refresh it, and open the document again.'
+    : 'This document is only available from inside the app. Sign in, open the page it belongs to, and open it from there.';
+  res.status(403).set('Cache-Control', 'no-store');
+  return res.format({
+    'application/json': () => res.json({ error: message, code: expired ? 'UPLOAD_LINK_EXPIRED' : 'UPLOAD_LINK_REQUIRED' }),
+    'text/html': () => res.send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${expired ? 'Link expired' : 'Document not available'}</title>`
+      + `<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.25rem;line-height:1.5"><h1 style="font-size:1.25rem">${expired ? 'This link has expired' : 'This document is private'}</h1><p>${escapeHtml(message)}</p></body>`),
+    default: () => res.type('text/plain').send(message)
+  });
+}
+
+// Headers for what /uploads sends. Nothing under it is ever a page of ours, so
+// a browser is told to treat an HTML or SVG file as inert rather than run it on
+// our origin; a PDF is left out because the browsers' PDF viewers will not open
+// inside a sandboxed document. And a document about a person is not kept: not
+// by the browser, not by a proxy, and not passed on in a Referer.
+function setUploadHeaders(res, relativePath) {
+  if (path.extname(relativePath).toLowerCase() !== '.pdf') res.setHeader('Content-Security-Policy', 'sandbox');
+  if (uploadAccess.isProtectedUpload(relativePath)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  }
 }
 
 function getShareMeta(req) {
@@ -201,9 +234,18 @@ function buildApp() {
     obj.stream.pipe(res);
     return true;
   }
+  // One handler for GET and HEAD (Express routes a HEAD to the GET handler).
+  // Whether the request may be answered is settled before the disk, the object
+  // store or contract regeneration is touched.
   app.get(/^\/uploads\/(.+)$/, async (req, res) => {
-    const relativePath = String(req.params[0] || '');
+    const isHead = req.method === 'HEAD';
+    const { token, relativePath } = uploadAccess.splitToken(req.params[0]);
     if (isPrivateUpload(relativePath)) return sendMissingUpload(res, relativePath);
+
+    const verdict = uploadAccess.authorize(relativePath, token);
+    if (verdict !== 'ok') return sendUploadRefused(res, verdict);
+    setUploadHeaders(res, relativePath);
+
     let absolutePath = resolveUploadPath(relativePath);
     if (!absolutePath) {
       try {
@@ -214,23 +256,7 @@ function buildApp() {
       }
     }
     if (absolutePath) return res.sendFile(absolutePath);
-    if (await tryServeFromR2(res, relativePath, false)) return;
-    return sendMissingUpload(res, relativePath);
-  });
-  app.head(/^\/uploads\/(.+)$/, async (req, res) => {
-    const relativePath = String(req.params[0] || '');
-    if (isPrivateUpload(relativePath)) return sendMissingUpload(res, relativePath);
-    let absolutePath = resolveUploadPath(relativePath);
-    if (!absolutePath) {
-      try {
-        const regenerated = await require('./services/contractsPg').ensureContractSnapshotForRelativePath(relativePath);
-        absolutePath = regenerated?.absolutePath || null;
-      } catch (err) {
-        console.error('[uploads] contract regeneration failed:', err.message);
-      }
-    }
-    if (absolutePath) return res.sendFile(absolutePath);
-    if (await tryServeFromR2(res, relativePath, true)) return;
+    if (await tryServeFromR2(res, relativePath, isHead)) return;
     return sendMissingUpload(res, relativePath);
   });
 
@@ -246,6 +272,9 @@ function buildApp() {
     message: { error: 'Too many requests. Please try again shortly.' }
   });
   app.use('/api', apiLimiter);
+  // Before any router: a response that mentions a private document goes out
+  // with a link that opens it (see services/uploadAccess.js).
+  app.use('/api', uploadAccess.signUploadLinks);
 
   app.use('/api/auth', require('./routes/auth'));
   app.use('/api/kyc', require('./routes/kyc'));

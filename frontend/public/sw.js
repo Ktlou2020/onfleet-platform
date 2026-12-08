@@ -43,7 +43,15 @@ self.addEventListener('notificationclick', (event) => {
 // new URL — so a cached copy can never be stale, only unnecessary. Everything
 // else the app fetches is left alone; this handler deliberately declines to
 // touch API calls or the app shell, which have their own freshness rules.
-const IMAGE_CACHE = 'onfleet-uploads-v1';
+//
+// One exception, and it matters more than the rule. A rider's ID, payslips and
+// contract are reached through a signed link (/uploads/~<expiry>.<signature>/…)
+// and every response mints a new one for the same file, so caching them would
+// pile up copies of people's identity documents on the device — outliving the
+// link, and outliving the login. They are never kept. The cache is renamed so
+// that the copies already in it, from when those files were public, are
+// deleted on activation.
+const IMAGE_CACHE = 'onfleet-uploads-v2';
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -62,6 +70,7 @@ self.addEventListener('fetch', (event) => {
   try { url = new URL(request.url); } catch { return; }
   if (url.origin !== self.location.origin) return;
   if (!url.pathname.startsWith('/uploads/')) return;
+  if (url.pathname.startsWith('/uploads/~')) return;
 
   event.respondWith((async () => {
     const cache = await caches.open(IMAGE_CACHE);

@@ -49,8 +49,9 @@ export default function AdminWebhooks() {
 
   const create = async (e) => {
     e.preventDefault();
-    if (!form.name.trim() || !form.url.trim()) return toast.error('Name and URL are required');
-    if (!form.url.startsWith('https://')) return toast.error('URL must use HTTPS');
+    const trimmedUrl = form.url.trim();
+    if (!form.name.trim() || !trimmedUrl) return toast.error('Name and URL are required');
+    if (!trimmedUrl.startsWith('https://')) return toast.error('URL must use HTTPS');
     if (form.scope === 'organization' && !form.organization_id) return toast.error('Select an organisation');
     setSaving(true);
     try {
@@ -135,7 +136,7 @@ export default function AdminWebhooks() {
                 <label style={{ fontSize: 12, fontWeight: 500, display: 'block', marginBottom: 4 }}>Endpoint URL (HTTPS)</label>
                 <input
                   className="form-input"
-                  type="url"
+                  type="text"
                   value={form.url}
                   onChange={e => setForm(f => ({ ...f, url: e.target.value }))}
                   placeholder="https://your-system.example/webhooks/onfleet"

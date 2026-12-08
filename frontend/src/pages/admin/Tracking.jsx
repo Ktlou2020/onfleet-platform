@@ -1079,6 +1079,7 @@ export default function Tracking({ readOnly = false }) {
       if (!window.confirm(`Cut the engine on ${dev?.label || dev?.registration || 'this device'}?\nThe rider will lose ignition power.`)) return;
     }
     setSendingCmd(presetId);
+    const safetyTimer = setTimeout(() => setSendingCmd(null), 22000);
     try {
       const { data } = await api.post(`/tracking/devices/${selected}/commands`, { preset: presetId });
       toast.success(data.note || 'Command queued');
@@ -1086,6 +1087,7 @@ export default function Tracking({ readOnly = false }) {
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to send command');
     } finally {
+      clearTimeout(safetyTimer);
       setSendingCmd(null);
     }
   }, [selected, devices, refreshCommands]);
@@ -1094,6 +1096,11 @@ export default function Tracking({ readOnly = false }) {
     if (!deviceId) return;
     setRequestingPos(prev => new Set([...prev, deviceId]));
     awaitingPositionRef.current.add(deviceId);
+    // Auto-clear after 60 s — sleeping device may not wake up quickly
+    const posTimer = setTimeout(() => {
+      setRequestingPos(prev => { const s = new Set(prev); s.delete(deviceId); return s; });
+      awaitingPositionRef.current.delete(deviceId);
+    }, 60000);
     try {
       const { data } = await api.post(`/tracking/devices/${deviceId}/commands`, { preset: 'get_gps' });
       toast.success(data.note || 'Position request sent');
@@ -1102,11 +1109,12 @@ export default function Tracking({ readOnly = false }) {
         setDetailTab('info'); // switch to Controls tab to show command history
       }
     } catch (err) {
+      clearTimeout(posTimer);
       toast.error(err.response?.data?.error || 'Failed to request position');
       setRequestingPos(prev => { const s = new Set(prev); s.delete(deviceId); return s; });
       awaitingPositionRef.current.delete(deviceId);
     }
-    // Note: requestingPos stays set until SSE ping arrives (cleared in SSE handler below)
+    // Note: requestingPos normally cleared when SSE ping arrives; falls back to 60 s timer above
   }, [selected, refreshCommands]);
 
   // ── add device ───────────────────────────────────────────────────

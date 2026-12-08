@@ -48,6 +48,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 .btn-success { background: var(--success); }
 .btn-sm { padding: 6px 12px; font-size: 12px; }
 .btn-block { width: 100%; }
+.btn:disabled, .btn:disabled:hover { opacity: 0.45; cursor: not-allowed; transform: none; box-shadow: none; }
 
 .card {
   background: var(--surface); border: 1px solid var(--border);

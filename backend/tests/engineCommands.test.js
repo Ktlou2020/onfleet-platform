@@ -1,7 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { cutCommandForModel, restoreCommandForModel } from '../src/services/engineCommands.js';
+import { cutCommandForModel, restoreCommandForModel, CUT_COMMANDS } from '../src/services/engineCommands.js';
 
 describe('engineCommands', () => {
+  it('names every string that means "cut", so a stored command can be recognised', () => {
+    expect([...CUT_COMMANDS].sort()).toEqual(['setdigout 1', 'setdigout ?1'].sort());
+    for (const model of ['FMB920', 'FMC920', 'FMB965', 'unknown', null]) {
+      expect(CUT_COMMANDS).toContain(cutCommandForModel(model));
+      expect(CUT_COMMANDS).not.toContain(restoreCommandForModel(model));
+    }
+  });
+
   it('sends state-only commands with no timeout, so the cut/restore holds indefinitely', () => {
     // setdigout <state> <N> holds for N seconds then auto-reverts — a trailing
     // number here is a real, previously-shipped bug (see file comment), not

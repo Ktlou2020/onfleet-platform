@@ -1963,7 +1963,7 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
                         </div>
                         {payload.speed_kmh && <div style={{ fontSize: 10, color: alertColor, marginTop: 1 }}>{Math.round(payload.speed_kmh)} km/h{payload.limit_kmh ? ` (limit ${payload.limit_kmh})` : ''}</div>}
                         {payload.geofence_name && a.alert_type !== 'engine_cut_auto' && <div style={{ fontSize: 10, color: 'var(--muted)', marginTop: 1 }}>Zone: {payload.geofence_name}</div>}
-                        {a.alert_type === 'engine_cut_auto' && <div style={{ fontSize: 10, color: '#7c3aed', marginTop: 1 }}>{payload.queued ? 'Queued — will send on reconnect' : 'Command sent'}{payload.geofence_name ? ` · triggered by: ${payload.geofence_name}` : ''}</div>}
+                        {a.alert_type === 'engine_cut_auto' && <div style={{ fontSize: 10, color: '#7c3aed', marginTop: 1 }}>{payload.queued ? 'Queued — sent only if the tracker reconnects within an hour' : 'Command sent'}{payload.geofence_name ? ` · triggered by: ${payload.geofence_name}` : ''}</div>}
                         {payload.idle_sec && <div style={{ fontSize: 10, color: 'var(--muted)', marginTop: 1 }}>Idle: {Math.round(payload.idle_sec / 60)} min</div>}
                         {payload.battery_mv && <div style={{ fontSize: 10, color: '#f97316', marginTop: 1 }}>{Math.round((payload.battery_mv - 3200) / 10)}% battery ({payload.battery_mv} mV)</div>}
                         {a.alert_type === 'theft_risk' && (

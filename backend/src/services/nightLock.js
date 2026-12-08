@@ -154,7 +154,7 @@ async function lockAll({ at = new Date() } = {}) {
         'UPDATE tracking_devices SET night_lock_active = TRUE, night_locked_at = NOW() WHERE id = $1',
         [row.device_id]);
       locked += 1;
-      if (!sent) console.log(`[night-lock] queued for ${row.imei} — will land when it reconnects`);
+      if (!sent) console.log(`[night-lock] queued for ${row.imei} — sent if it reconnects within the hour, dropped if not`);
     } catch (e) {
       console.error(`[night-lock] could not lock ${row.imei}:`, e.message);
       skipped += 1;

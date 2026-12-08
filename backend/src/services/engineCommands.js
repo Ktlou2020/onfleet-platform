@@ -36,4 +36,8 @@ function restoreCommandForModel(model) {
   return RESTORE_BY_MODEL[normalizeModel(model)] || 'setdigout 0';
 }
 
-module.exports = { cutCommandForModel, restoreCommandForModel };
+// Every string that means "cut", whichever model it is for — for code that
+// has a command row in hand and needs to know what it was.
+const CUT_COMMANDS = [...new Set([...Object.values(CUT_BY_MODEL), cutCommandForModel(null)])];
+
+module.exports = { cutCommandForModel, restoreCommandForModel, CUT_COMMANDS };

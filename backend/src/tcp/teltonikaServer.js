@@ -8,6 +8,7 @@ const geofenceService = require('../services/geofenceService');
 const tripService = require('../services/tripService');
 const riskService = require('../services/riskService');
 const { cutCommandForModel, restoreCommandForModel } = require('../services/engineCommands');
+const { lapseUnsentAutomaticCuts } = require('../services/automaticCutExpiry');
 
 // How far back a record may be timestamped and still be treated as describing
 // the present. Generous on purpose: a tracker that loses coverage buffers its
@@ -424,7 +425,18 @@ async function resendLostRestore(socket, imei, device) {
 
 // Everything owed to a device that has just connected: queued commands, then
 // the engine-state re-assert.
-async function flushOnConnect(socket, imei, device) {
+async function flushOnConnect(socket, imei, cached) {
+  // Before anything is sent: an automatic cut that has waited more than an
+  // hour for this connection is dropped rather than delivered, and the row
+  // read at login must stop saying the bike should be cut.
+  let device = cached;
+  try {
+    const lapsed = await lapseUnsentAutomaticCuts({ deviceId: cached.id });
+    if (lapsed.engineCuts.length) device = { ...cached, engine_cut_active: false, engine_cut_reason: null };
+  } catch (e) {
+    console.error(`[Teltonika] could not expire stale automatic cuts for ${imei}:`, e.message);
+  }
+
   // Flush queued commands
   const { rows: pending } = await pgDb.query(
     `SELECT * FROM tracking_commands WHERE device_id=$1 AND status='pending' ORDER BY created_at ASC`,
@@ -605,6 +617,12 @@ function start(port) {
      WHERE status='sent'`
   ).catch(console.error);
   setInterval(expireStaleInflight, 30_000).unref();
+  // flushOnConnect does this for a device as it connects; the sweep is for
+  // the ones that stay away, so the console stops showing a bike as
+  // immobilised on the strength of a command that was never sent.
+  setInterval(() => {
+    lapseUnsentAutomaticCuts().catch((e) => console.error('[Teltonika] automatic cut expiry sweep failed:', e.message));
+  }, 5 * 60_000).unref();
 
   const server = net.createServer(handleConnection);
   server.listen(port, () => console.log(`📡 Teltonika TCP server on :${port}`));

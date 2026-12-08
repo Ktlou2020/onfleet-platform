@@ -1136,4 +1136,37 @@ ensureJobCardQuotedStatus();
 // Add available_at to fleet_wallet_transactions so credits have a 48-hour hold
 ensureColumn('fleet_wallet_transactions', 'available_at', 'DATETIME DEFAULT NULL');
 
+// Migrate api_keys: make organization_id nullable and add scope for platform keys
+if (!tableHasColumn('api_keys', 'scope')) {
+  try {
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      BEGIN TRANSACTION;
+      CREATE TABLE api_keys_v2 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        organization_id INTEGER REFERENCES organizations(id),
+        created_by INTEGER NOT NULL REFERENCES users(id),
+        name TEXT NOT NULL,
+        key_hash TEXT NOT NULL UNIQUE,
+        key_prefix TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT 'organization' CHECK(scope IN ('platform','organization')),
+        last_used_at DATETIME,
+        revoked_at DATETIME,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO api_keys_v2 (id, organization_id, created_by, name, key_hash, key_prefix, scope, last_used_at, revoked_at, created_at)
+        SELECT id, organization_id, created_by, name, key_hash, key_prefix, 'organization', last_used_at, revoked_at, created_at FROM api_keys;
+      DROP TABLE api_keys;
+      ALTER TABLE api_keys_v2 RENAME TO api_keys;
+      CREATE INDEX IF NOT EXISTS idx_api_keys_org ON api_keys(organization_id);
+      CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash);
+      COMMIT;
+      PRAGMA foreign_keys = ON;
+    `);
+  } catch (e) {
+    console.error('[api_keys migration] failed:', e.message);
+    try { db.exec('ROLLBACK; PRAGMA foreign_keys = ON;'); } catch (_) {}
+  }
+}
+
 module.exports = db;

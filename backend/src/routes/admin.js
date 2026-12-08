@@ -1723,6 +1723,22 @@ router.get('/api-keys', (req, res) => {
   res.json({ api_keys: keys });
 });
 
+router.post('/api-keys', superadminOnly, (req, res) => {
+  const { name, scope, organization_id } = req.body;
+  if (!name) return res.status(400).json({ error: 'name is required' });
+  const keyScope = scope === 'platform' ? 'platform' : 'organization';
+  const orgId = keyScope === 'organization' ? (Number(organization_id) || null) : null;
+  if (keyScope === 'organization' && !orgId) return res.status(400).json({ error: 'organization_id required for org-scope key' });
+  const prefix = keyScope === 'platform' ? 'onfleet_plat_' : 'onfleet_';
+  const rawKey = `${prefix}${crypto.randomBytes(32).toString('hex')}`;
+  const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
+  const keyPrefix = rawKey.slice(0, prefix.length + 8);
+  const info = db.prepare(`INSERT INTO api_keys (organization_id, created_by, name, key_hash, key_prefix, scope) VALUES (?,?,?,?,?,?)`)
+    .run(orgId, req.user.id, name, keyHash, keyPrefix, keyScope);
+  logAudit(req.user.id, 'admin.api_key_create', 'api_keys', info.lastInsertRowid, { scope: keyScope, organization_id: orgId, name }, req.ip);
+  res.json({ id: info.lastInsertRowid, name, scope: keyScope, key: rawKey, key_prefix: keyPrefix });
+});
+
 router.delete('/api-keys/:id', superadminOnly, (req, res) => {
   const keyId = Number(req.params.id);
   if (!keyId) return res.status(400).json({ error: 'Invalid key id' });

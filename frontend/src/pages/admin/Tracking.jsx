@@ -277,6 +277,7 @@ const STATUS_ICON = {
   sent:      <Clock size={12} style={{ color: '#4FA8E0' }} />,
   delivered: <CheckCircle size={12} style={{ color: '#22c55e' }} />,
   failed:    <XCircle size={12} style={{ color: '#ef4444' }} />,
+  expired:   <Clock size={12} style={{ color: 'var(--muted)' }} />,
 };
 
 function playAlertBeep() {
@@ -423,6 +424,12 @@ const fmtPingDate = (dateStr) => {
   return d.toLocaleDateString('en-ZA', { ...SAST, weekday: 'short', day: 'numeric', month: 'short' });
 };
 
+// The API client has no timeout of its own, so a command request that never
+// came back left every control disabled until the page was reloaded.
+const COMMAND_TIMEOUT_MS = 20_000;
+// How long "Request current position" waits for the tracker's answer.
+const POSITION_WAIT_MS = 60_000;
+
 // ── Command label mapping ─────────────────────────────────────────────────────
 const CMD_LABEL_MAP = {
   'getgps':         'Request Position',
@@ -431,10 +438,18 @@ const CMD_LABEL_MAP = {
   'getstatus':      'Connection Status',
   'getver':         'Firmware Version',
   'getparam 2004':  'Server Domain',
-  'setdigout 1 1':  'Cut Engine',
-  'setdigout 1 0':  'Restore Engine',
-  'setdigout 2 1':  'Cut Engine',
-  'setdigout 2 0':  'Restore Engine',
+  // What engineCommands.js actually sends. These four were missing, so every
+  // cut and restore in the history read as a raw 'setdigout 1'.
+  'setdigout 1':    'Cut Engine',
+  'setdigout 0':    'Restore Engine',
+  'setdigout ?1':   'Cut Engine',
+  'setdigout ?0':   'Restore Engine',
+  // The two-number forms an older build sent, named by what the tracker did
+  // with them: the second number is a timeout, not a state.
+  'setdigout 1 1':  'Cut Engine (old syntax — held 1 s only)',
+  'setdigout 1 0':  'Restore Engine (old syntax — cut instead)',
+  'setdigout 2 1':  'Cut Engine (old syntax — rejected)',
+  'setdigout 2 0':  'Restore Engine (old syntax — rejected)',
   'cpureset':       'Reset Device',
   'deleterecords':  'Clear Device Backlog',
 };
@@ -702,11 +717,16 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
   const doDeviceRefreshRef  = useRef(null);
   const scheduleNextPollRef = useRef(null);
   const awaitingPositionRef = useRef(new Set()); // device IDs waiting for getgps response
+  const positionWaitTimersRef = useRef(new Map()); // device ID → timer that stops waiting
   const pingDateRef = useRef(todayInSAST()); // mirrors pingDate for use inside SSE closure
 
   useEffect(() => { selectedRef.current = selected; }, [selected]);
   useEffect(() => { pingDateRef.current = pingDate; }, [pingDate]);
-  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    const timers = positionWaitTimersRef.current;
+    return () => { mountedRef.current = false; timers.forEach(clearTimeout); };
+  }, []);
 
   // Remove .content padding for edge-to-edge layout
   useEffect(() => {
@@ -722,7 +742,10 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
   useEffect(() => { if (isMobile && replayTrip) setSheetSize('peek'); }, [isMobile, replayTrip]);
 
   // Request browser notification permission once (silently — no prompt if already decided)
+  // Not every browser has Notification — Safari on an iPhone only does inside
+  // an installed app — and touching it there threw and blanked the page.
   useEffect(() => {
+    if (!('Notification' in window)) return;
     if (Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   }, []);
 
@@ -743,15 +766,15 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
 
   // ── data loaders ─────────────────────────────────────────────────
 
+  // Settled separately: with Promise.all one request failing threw away the
+  // other's answer, so a slow map left the device list empty as well.
   const loadDevices = useCallback(async () => {
-    try {
-      const [{ data: devs }, { data: map }] = await Promise.all([
-        api.get(`${apiBase}/devices`),
-        api.get(`${apiBase}/map`),
-      ]);
-      setDevices(devs);
-      setMapDevices(map);
-    } catch { /* silent */ }
+    const [devs, map] = await Promise.allSettled([
+      api.get(`${apiBase}/devices`),
+      api.get(`${apiBase}/map`),
+    ]);
+    if (devs.status === 'fulfilled') setDevices(devs.value.data);
+    if (map.status === 'fulfilled') setMapDevices(map.value.data);
   }, [apiBase]);
 
   const loadBikes = useCallback(async () => {
@@ -1016,7 +1039,7 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
                   playAlertBeep();
                   const label = ALERT_LABELS[p.alert_type] || p.alert_type;
                   const reg   = p.bike_registration || `Bike #${p.bike_id}`;
-                  if (Notification.permission === 'granted') {
+                  if ('Notification' in window && Notification.permission === 'granted') {
                     new Notification(`🚨 ${label}`, { body: reg, tag: `gps-${p.alert_type}`, silent: true });
                   }
                 }
@@ -1058,19 +1081,22 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
 
   const doDeviceRefresh = useCallback(async () => {
     if (!mountedRef.current || document.hidden) return;
-    try {
-      const [{ data: devs }, { data: map }] = await Promise.all([
-        api.get(`${apiBase}/devices`),
-        api.get(`${apiBase}/map`),
-      ]);
-      if (!mountedRef.current) return;
-      setDevices(devs);
+    // As in loadDevices: a refresh that fails leaves what is on screen alone,
+    // and one half failing does not cost the other.
+    const [devs, mapRes] = await Promise.allSettled([
+      api.get(`${apiBase}/devices`),
+      api.get(`${apiBase}/map`),
+    ]);
+    if (!mountedRef.current) return;
+    if (devs.status === 'fulfilled') setDevices(devs.value.data);
+    if (mapRes.status === 'fulfilled') {
+      const map = mapRes.value.data;
       setMapDevices(prev => map.map(incoming => {
         const live = prev.find(p => p.id === incoming.id);
         if (!live) return incoming;
         return { ...incoming, lat: live.lat ?? incoming.lat, lng: live.lng ?? incoming.lng, speed_kmh: live.speed_kmh ?? incoming.speed_kmh, heading: live.heading ?? incoming.heading, satellites: live.satellites ?? incoming.satellites, ignition: live.ignition ?? incoming.ignition, gsm_signal: live.gsm_signal ?? incoming.gsm_signal, battery_mv: live.battery_mv ?? incoming.battery_mv, ext_voltage_mv: live.ext_voltage_mv ?? incoming.ext_voltage_mv };
       }));
-    } catch { /* silent */ }
+    }
   }, [apiBase]);
 
   const scheduleNextPoll = useCallback((forceActive = false) => {
@@ -1100,6 +1126,7 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
     const from = new Date(Date.now() - hours * 3_600_000).toISOString();
     try {
       const { data } = await api.get(`${apiBase}/devices/${deviceId}/positions?limit=500&from=${encodeURIComponent(from)}`);
+      if (selectedRef.current !== deviceId) return; // another device was picked while this was on its way
       if (version === undefined || selectVersionRef.current === version) {
         setTrail(data.map(p => ({ lat: p.lat, lng: p.lng, speed_kmh: p.speed_kmh })));
       }
@@ -1113,6 +1140,7 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
       const from = encodeURIComponent(new Date(dateStr + 'T00:00:00+02:00').toISOString());
       const to   = encodeURIComponent(new Date(dateStr + 'T23:59:59+02:00').toISOString());
       const { data } = await api.get(`${apiBase}/devices/${deviceId}/positions?limit=1000&from=${from}&to=${to}`);
+      if (selectedRef.current !== deviceId || pingDateRef.current !== dateStr) return;
       setDayPings([...data].reverse()); // newest-first
     } catch { /* silent */ } finally {
       setPingDateLoading(false);
@@ -1225,13 +1253,15 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
     setSearchParams(next, { replace: true });
   }, [devices, searchParams, setSearchParams, selectDevice]);
 
+  // selectDevice fetches both for a newly picked device. These used to depend
+  // on `selected` too, so picking a device fetched its trail and its day twice.
   useEffect(() => {
-    if (selected) loadTrail(selected, trailRange);
-  }, [trailRange, selected, loadTrail]);
+    if (selectedRef.current) loadTrail(selectedRef.current, trailRange);
+  }, [trailRange, loadTrail]);
 
   useEffect(() => {
-    if (selected) loadDayPings(selected, pingDate);
-  }, [pingDate, selected, loadDayPings]);
+    if (selectedRef.current) loadDayPings(selectedRef.current, pingDate);
+  }, [pingDate, loadDayPings]);
 
   const refreshCommands = useCallback(async () => {
     if (!selected) return;
@@ -1283,11 +1313,15 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
     }
     setSendingCmd(presetId);
     try {
-      const { data } = await api.post(`${apiBase}/devices/${selected}/commands`, { preset: presetId });
+      const { data } = await api.post(`${apiBase}/devices/${selected}/commands`, { preset: presetId }, { timeout: COMMAND_TIMEOUT_MS });
       toast.success(data.note || 'Command queued');
       await refreshCommands();
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to send command');
+      // No answer is not the same as no: the command may have been queued.
+      toast.error(err.code === 'ECONNABORTED'
+        ? 'No answer from the server — check the command history before sending again'
+        : (err.response?.data?.error || 'Failed to send command'));
+      refreshCommands();
     } finally {
       setSendingCmd(null);
     }
@@ -1297,8 +1331,17 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
     if (!deviceId) return;
     setRequestingPos(prev => new Set([...prev, deviceId]));
     awaitingPositionRef.current.add(deviceId);
+    // A sleeping tracker may not answer for hours, and until it did the button
+    // stayed on "Waiting for device…". The request stays queued either way;
+    // only the button is given back.
+    clearTimeout(positionWaitTimersRef.current.get(deviceId));
+    positionWaitTimersRef.current.set(deviceId, setTimeout(() => {
+      if (!mountedRef.current || !awaitingPositionRef.current.has(deviceId)) return;
+      awaitingPositionRef.current.delete(deviceId);
+      setRequestingPos(prev => { const s = new Set(prev); s.delete(deviceId); return s; });
+    }, POSITION_WAIT_MS));
     try {
-      const { data } = await api.post(`${apiBase}/devices/${deviceId}/commands`, { preset: 'get_gps' });
+      const { data } = await api.post(`${apiBase}/devices/${deviceId}/commands`, { preset: 'get_gps' }, { timeout: COMMAND_TIMEOUT_MS });
       toast.success(data.note || 'Position request sent');
       if (deviceId === selected) {
         await refreshCommands();
@@ -1309,7 +1352,7 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
       setRequestingPos(prev => { const s = new Set(prev); s.delete(deviceId); return s; });
       awaitingPositionRef.current.delete(deviceId);
     }
-    // Note: requestingPos stays set until SSE ping arrives (cleared in SSE handler below)
+    // requestingPos is cleared by the SSE ping that answers it, or by the timer above
   }, [selected, refreshCommands, apiBase]);
 
   // ── add device ───────────────────────────────────────────────────
@@ -3014,7 +3057,7 @@ export default function Tracking({ readOnly = false, apiBase = '/tracking', tier
                         {STATUS_ICON[c.status] || <AlertCircle size={12} />}
                         <span style={{ fontSize: 12, fontWeight: 600, flex: 1 }}>{getCmdLabel(c.command)}</span>
                         <span style={{ fontSize: 10, color: c.status === 'delivered' ? '#22c55e' : c.status === 'failed' ? '#ef4444' : 'var(--muted)', fontWeight: 600, flexShrink: 0 }}>
-                          {c.status === 'delivered' ? 'Delivered' : c.status === 'sent' ? 'Sent' : c.status === 'pending' ? 'Queued' : 'Failed'}
+                          {c.status === 'delivered' ? 'Delivered' : c.status === 'sent' ? 'Sent' : c.status === 'pending' ? 'Queued' : c.status === 'expired' ? 'Expired — not sent' : 'Failed'}
                         </span>
                       </div>
                       {c.response && (

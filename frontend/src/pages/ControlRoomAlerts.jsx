@@ -99,6 +99,7 @@ export default function ControlRoomAlerts() {
 
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   useEffect(() => {
+    if (!('Notification' in window)) return; // absent in Safari on an iPhone outside an installed app
     if (Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   }, []);
   useEffect(() => { setSelected(new Set()); loadAlerts(statusTab); }, [statusTab, loadAlerts]);
@@ -150,7 +151,7 @@ export default function ControlRoomAlerts() {
                   playAlertBeep();
                   const label = ALERT_LABELS[p.alert_type] || p.alert_type;
                   const reg   = p.bike_registration || `Bike #${p.bike_id}`;
-                  if (Notification.permission === 'granted') {
+                  if ('Notification' in window && Notification.permission === 'granted') {
                     new Notification(`🚨 ${label}`, { body: reg, tag: `gps-${p.alert_type}`, silent: true });
                   }
                 }

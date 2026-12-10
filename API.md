@@ -250,6 +250,7 @@ GET /api/v1/pools?status=open
 
       "billed_to_date": 2550.00,
       "collected_against_billed": 0.00,
+      "settled_against_billed": 0.00,
       "collection_rate_pct": 0.0,
       "arrears_total": 2550.00,
       "arrears_by_age": {
@@ -278,7 +279,8 @@ GET /api/v1/pools?status=open
 | `collected_net` | What landed in the bank after the payment processor's fee. **Reconcile bank statements against this one.** |
 | `contracted_total` | The sum of every live agreement on these bikes. Not a forecast — what riders are contractually committed to. |
 | `billed_to_date` | Of that, how much has actually fallen due. Waived weeks are excluded. |
-| `collection_rate_pct` | `collected_against_billed ÷ billed_to_date`. Performance against what was owed, not against the whole contract. |
+| `settled_against_billed` | Weeks that have fallen due and were cleared by an administrator **without a payment** — a free week, a previous rider's arrears, a payment already counted elsewhere. Never included in `collected_*`. `billed_to_date = collected_against_billed + settled_against_billed + arrears_total`. Zero unless the operator has settled a week. |
+| `collection_rate_pct` | `collected_against_billed ÷ billed_to_date`. Performance against what was owed, not against the whole contract. Settled weeks are not collections. |
 | `collected_allocated` | Cash applied to a specific week of a rider's schedule. |
 | `unallocated_cash` | `collected_gross − collected_allocated`. See the warning below. |
 | `capital_at_risk` | Outstanding on bikes that are stolen or written off. Not money that is merely late. |

@@ -174,13 +174,16 @@ async function agreementsSection(yesterday) {
      ), sched AS (
        SELECT agreement_id,
               COUNT(*) FILTER (WHERE due_date <= $1) AS weeks_due,
-              BOOL_OR(due_date = $1) AS due_yesterday
+              BOOL_OR(due_date = $1) AS due_yesterday,
+              COALESCE(SUM(settled_amount) FILTER (WHERE due_date <= $1), 0) AS settled_due,
+              COALESCE(SUM(amount_due) FILTER (WHERE due_date <= $1), 0) AS due_amount
          FROM payment_schedules WHERE status <> 'waived' GROUP BY agreement_id
      )
      SELECT a.id, a.agreement_no, a.weekly_amount, a.total_amount,
             u.full_name, u.phone, b.registration,
             COALESCE(p.paid, 0) AS paid, p.last_paid_at,
-            COALESCE(s.weeks_due, 0) AS weeks_due, COALESCE(s.due_yesterday, FALSE) AS due_yesterday
+            COALESCE(s.weeks_due, 0) AS weeks_due, COALESCE(s.due_yesterday, FALSE) AS due_yesterday,
+            COALESCE(s.settled_due, 0) AS settled_due, COALESCE(s.due_amount, 0) AS due_amount
        FROM agreements a
        LEFT JOIN paid p ON p.agreement_id = a.id
        LEFT JOIN sched s ON s.agreement_id = a.id
@@ -192,8 +195,12 @@ async function agreementsSection(yesterday) {
     const weekly = Number(r.weekly_amount) || 0;
     const total = Number(r.total_amount) || 0;
     const paid = Number(r.paid) || 0;
-    const dueSoFar = Math.min(total, Number(r.weeks_due) * weekly);
-    const arrears = Math.max(0, +(dueSoFar - paid).toFixed(2));
+    // Where weeks have been settled, what was billed is the weeks' own amounts:
+    // a re-priced schedule bills less than the headline weekly amount.
+    const settledDue = Number(r.settled_due || 0);
+    const dueSoFar = Math.min(total, settledDue > 0 ? Number(r.due_amount) : Number(r.weeks_due) * weekly);
+    // Weeks settled by an administrator count as covered (services/scheduleSettlement.js).
+    const arrears = Math.max(0, +(dueSoFar - paid - Number(r.settled_due || 0)).toFixed(2));
     const remaining = Math.max(0, +(total - paid).toFixed(2));
     return {
       ...r, weekly, total, paid, arrears, remaining,

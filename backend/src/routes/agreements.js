@@ -9,6 +9,7 @@ const { logAudit, addDays, recalcScheduleStatuses, rebuildScheduleAllocations, u
 const { writeContractSnapshot } = require('../services/contracts');
 const { lessorOrgForAgreement } = require('../services/contractsPg');
 const { discontinueAgreement, reinstateDiscontinuedAgreement } = require('../services/agreementLifecyclePg');
+const { settleWeeks, reverseSettlement, listSettlements, SettlementError } = require('../services/scheduleSettlement');
 const asyncRouter = require('../utils/asyncRouter');
 
 const router = asyncRouter(express.Router());
@@ -213,9 +214,26 @@ router.get('/:id', authRequired, async (req, res) => {
   const today = new Date().toISOString().slice(0, 10);
   const nonWaivedSchedule = schedule.filter((s) => s.status !== 'waived');
   const weeksDueByToday = nonWaivedSchedule.filter((s) => s.due_date <= today).length;
-  const amountDueByToday = +(weeksDueByToday * weeklyAmount).toFixed(2);
-  const overdueRaw = Math.max(0, +(amountDueByToday - totalPaid).toFixed(2));
-  const nextDueRaw = nonWaivedSchedule[weeksPaid] || null;
+  // Weeks an administrator has settled count as covered, as the payments do
+  // (services/scheduleSettlement.js). They are not in totalPaid, so the
+  // balance above is untouched; they are what takes the weeks out of arrears.
+  const settledTotal = +nonWaivedSchedule.reduce((sum, s) => sum + Number(s.settled_amount || 0), 0).toFixed(2);
+  const settledDueByToday = +nonWaivedSchedule
+    .filter((s) => s.due_date <= today)
+    .reduce((sum, s) => sum + Number(s.settled_amount || 0), 0).toFixed(2);
+  // Weeks times the headline weekly amount, as ever — except where weeks have
+  // been settled. A re-priced schedule bills each week less than the headline,
+  // so the headline figure would leave a remainder behind even after every
+  // overdue week was cleared; the weeks' own amounts are what was billed.
+  const amountDueByToday = settledTotal > 0
+    ? +nonWaivedSchedule.filter((s) => s.due_date <= today).reduce((sum, s) => sum + Number(s.amount_due || 0), 0).toFixed(2)
+    : +(weeksDueByToday * weeklyAmount).toFixed(2);
+  const overdueRaw = Math.max(0, +(amountDueByToday - totalPaid - settledDueByToday).toFixed(2));
+  // The week the payments count says is next can be one that was settled; with
+  // settlements on the agreement, the next week is the first that is not covered.
+  const nextDueRaw = settledTotal > 0
+    ? (nonWaivedSchedule.find((s) => s.status !== 'paid') || null)
+    : (nonWaivedSchedule[weeksPaid] || null);
   // Clamped: an overpayment (or a credit adjustment) would otherwise surface to
   // the rider as a negative outstanding balance and a progress bar running past
   // the end of its track. Owing nothing is R0 and 100%, not less than nothing.
@@ -228,8 +246,12 @@ router.get('/:id', authRequired, async (req, res) => {
     application_documents: applicationDocuments,
     schedule,
     payments,
+    // Who cleared which weeks and why. Administrators only: a rider is shown the
+    // week as paid and nothing about how it came to be.
+    ...(isAdminPortalUser ? { settlements: await listSettlements(ag.id) } : {}),
     summary: {
       total_paid: +totalPaid.toFixed(2),
+      settled_total: settledTotal,
       remaining: isDiscontinued ? 0 : Math.max(0, remainingRaw),
       weeks_paid: Math.min(weeksPaid, Number(ag.total_weeks) || weeksPaid),
       weeks_total: ag.total_weeks,
@@ -399,6 +421,48 @@ router.put('/:id/balance', authRequired, adminOnly, async (req, res) => {
     res.json({ ok: true, ...result });
   } catch (error) {
     res.status(400).json({ error: error.message });
+  }
+});
+
+// POST /:id/settlements — clear weeks that show as overdue without recording a
+// payment. Superadmin only, and only on the agreements the balance can be edited
+// on. Body: { weeks: [{ week_number, amount? }], reason }.
+function superadminOnly(req, res, next) {
+  if (req.user.role !== 'superadmin') return res.status(403).json({ error: 'Superadmin access required' });
+  next();
+}
+
+async function adminVisibleAgreementId(id) {
+  const { rows } = await pgDb.query(`SELECT a.id
+    FROM agreements a
+    JOIN bikes b ON b.id = a.bike_id
+    JOIN users u ON u.id = a.user_id
+    WHERE a.id = $1 AND ${adminVisibleAgreementClause('a', 'b', 'u')}`, [id]);
+  return rows[0]?.id || null;
+}
+
+router.post('/:id/settlements', authRequired, superadminOnly, async (req, res) => {
+  try {
+    const agreementId = await adminVisibleAgreementId(req.params.id);
+    if (!agreementId) return res.status(404).json({ error: 'Agreement not found' });
+    const result = await settleWeeks(agreementId, req.body.weeks, { reason: req.body.reason, actorId: req.user.id, ip: req.ip });
+    res.status(201).json({ ok: true, ...result });
+  } catch (error) {
+    if (!(error instanceof SettlementError)) throw error;
+    res.status(error.status).json({ error: error.message });
+  }
+});
+
+// DELETE /:id/settlements/:settlementId — undo one settlement. Body: { reason }.
+router.delete('/:id/settlements/:settlementId', authRequired, superadminOnly, async (req, res) => {
+  try {
+    const agreementId = await adminVisibleAgreementId(req.params.id);
+    if (!agreementId) return res.status(404).json({ error: 'Agreement not found' });
+    const result = await reverseSettlement(agreementId, Number(req.params.settlementId), { reason: req.body?.reason, actorId: req.user.id, ip: req.ip });
+    res.json({ ok: true, reversed: result });
+  } catch (error) {
+    if (!(error instanceof SettlementError)) throw error;
+    res.status(error.status).json({ error: error.message });
   }
 });
 

@@ -69,7 +69,7 @@ const BIKE_ROWS_SQL = `
          b.organization_id, o.name AS organization_name,
          ag.contracted, ag.weeks_contracted, ag.agreements_count,
          pay.collected_gross, pay.collected_net, pay.last_payment_at,
-         sch.billed_to_date, sch.collected_billed, sch.weeks_paid, sch.allocated_total,
+         sch.billed_to_date, sch.collected_billed, sch.settled_billed, sch.weeks_paid, sch.allocated_total,
          ${AGE_BUCKETS.map((b2) => `sch.arrears_${b2.key}`).join(', ')},
          cur.agreement_no, cur.agreement_status, cur.start_date, cur.end_date
     FROM bikes b
@@ -94,13 +94,19 @@ const BIKE_ROWS_SQL = `
     LEFT JOIN LATERAL (
       SELECT COALESCE(SUM(ps.amount_due) FILTER (
                WHERE ps.due_date <= CURRENT_DATE AND ps.status <> 'waived'), 0) AS billed_to_date,
-             COALESCE(SUM(ps.amount_paid) FILTER (
+             -- Money only: a week settled by an administrator is covered, not
+             -- collected, and a funder is told what was collected.
+             COALESCE(SUM(ps.amount_paid - ps.settled_amount) FILTER (
                WHERE ps.due_date <= CURRENT_DATE AND ps.status <> 'waived'), 0) AS collected_billed,
+             -- Cleared by an administrator without a payment: neither collected
+             -- nor in arrears, so billed = collected + settled + arrears.
+             COALESCE(SUM(ps.settled_amount) FILTER (
+               WHERE ps.due_date <= CURRENT_DATE AND ps.status <> 'waived'), 0) AS settled_billed,
              COUNT(*) FILTER (WHERE ps.status = 'paid') AS weeks_paid,
              -- Every week's allocation, not just the weeks already due. The
              -- difference between this and what the payments table says was
              -- received is cash that has not been applied to a week yet.
-             COALESCE(SUM(ps.amount_paid), 0) AS allocated_total,
+             COALESCE(SUM(ps.amount_paid - ps.settled_amount), 0) AS allocated_total,
              ${bucketSql}
         FROM payment_schedules ps
         JOIN agreements a ON a.id = ps.agreement_id
@@ -127,6 +133,7 @@ function bikeFinance(row) {
   const collectedNet = money(row.collected_net);
   const billed = money(row.billed_to_date);
   const collectedBilled = money(row.collected_billed);
+  const settledBilled = money(row.settled_billed);
   const arrears = {};
   let arrearsTotal = 0;
   for (const { key } of AGE_BUCKETS) {
@@ -162,6 +169,7 @@ function bikeFinance(row) {
     outstanding: money(contracted - collectedGross),
     billed_to_date: billed,
     collected_against_billed: collectedBilled,
+    settled_against_billed: settledBilled,
     arrears_total: arrearsTotal,
     arrears_by_age: arrears,
     weeks_contracted: int(row.weeks_contracted),
@@ -181,6 +189,7 @@ function summarise(bikes, pool) {
   const collectedGross = sum('collected_gross');
   const billed = sum('billed_to_date');
   const collectedBilled = sum('collected_against_billed');
+  const settledBilled = sum('settled_against_billed');
 
   const arrearsByAge = {};
   for (const { key } of AGE_BUCKETS) {
@@ -214,7 +223,10 @@ function summarise(bikes, pool) {
     paid_off_pct: contracted > 0 ? Math.round((collectedGross / contracted) * 1000) / 10 : null,
     billed_to_date: billed,
     collected_against_billed: collectedBilled,
-    arrears_total: money(billed - collectedBilled > 0 ? billed - collectedBilled : 0),
+    // Weeks an administrator cleared without a payment. Reported on their own
+    // line so that what was collected is only ever money that arrived.
+    settled_against_billed: settledBilled,
+    arrears_total: money(billed - collectedBilled - settledBilled > 0 ? billed - collectedBilled - settledBilled : 0),
     arrears_by_age: arrearsByAge,
     // Of everything that has fallen due, how much actually came in. The single
     // number that says whether this pool is performing.

@@ -144,13 +144,29 @@ async function rebuildScheduleAllocations(agreementId, db = pgDb) {
   );
   if (!schedules.length) return;
 
+  // What an administrator has settled against each week (services/scheduleSettlement.js).
+  // Every week starts from that rather than from nothing, so the money replayed
+  // below goes to the weeks that are really still unpaid and the settlement is
+  // not undone by the next payment. Capped at the week's own amount, in case the
+  // week has since been re-priced below what was settled.
+  const { rows: settlementRows } = await db.query(
+    `SELECT week_number, SUM(amount) AS amount, MAX(created_at) AS settled_at
+       FROM schedule_settlements WHERE agreement_id = $1 AND reversed_at IS NULL GROUP BY week_number`, [agreementId]
+  );
+  const settledByWeek = new Map(settlementRows.map((r) => [Number(r.week_number), { amount: Number(r.amount), at: r.settled_at }]));
+  const settledFor = (s) => {
+    const settled = settledByWeek.get(Number(s.week_number));
+    return settled ? +Math.min(settled.amount, Number(s.amount_due)).toFixed(2) : 0;
+  };
+
   for (const s of schedules) {
     if (s.status === 'waived') {
-      await db.query(`UPDATE payment_schedules SET amount_paid=0, paid_at=NULL, status='waived' WHERE id=$1`, [s.id]);
+      await db.query(`UPDATE payment_schedules SET amount_paid=0, settled_amount=0, paid_at=NULL, status='waived' WHERE id=$1`, [s.id]);
     } else {
+      const settled = settledFor(s);
       await db.query(
-        `UPDATE payment_schedules SET amount_paid=0, paid_at=NULL, status=$2 WHERE id=$1`,
-        [s.id, s.due_date < today ? 'overdue' : 'pending']
+        `UPDATE payment_schedules SET amount_paid=$3, settled_amount=$3, paid_at=NULL, status=$2 WHERE id=$1`,
+        [s.id, s.due_date < today ? 'overdue' : 'pending', settled]
       );
     }
   }
@@ -192,9 +208,14 @@ async function rebuildScheduleAllocations(agreementId, db = pgDb) {
     else if (Number(s.amount_paid || 0) > 0) status = 'partial';
     else if (s.due_date < today) status = 'overdue';
     else status = 'pending';
+    // A week cleared by settlement alone has no payment date; it takes the
+    // date of the settlement, so that "paid" always has a date beside it.
+    const settledAt = status === 'paid' && !s.paid_at && Number(s.settled_amount || 0) > 0
+      ? settledByWeek.get(Number(s.week_number))?.at || null
+      : null;
     await db.query(
       `UPDATE payment_schedules SET amount_paid=$1, paid_at=$2, status=$3 WHERE id=$4`,
-      [s.amount_paid || 0, s.paid_at || null, status, s.id]
+      [s.amount_paid || 0, s.paid_at || settledAt || null, status, s.id]
     );
   }
 }

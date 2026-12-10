@@ -3,10 +3,17 @@ import { useParams, Link } from 'react-router-dom';
 import api from '../../api';
 import toast from 'react-hot-toast';
 import { Loading, Badge, Stat, Modal, fmt, fmtDate, fmtDateTime } from '../../components/ui';
+import { useAuth } from '../../auth';
 
 const creditedAmount = (payment) => Number(payment?.net_amount) || Number(payment?.amount) || 0;
 const feeAmount = (payment) => Number(payment?.fee_amount || 0);
 const grossAmount = (payment) => Number(payment?.amount || 0);
+
+// What a week still owes, and what an administrator has cleared on it without
+// a payment. amount_paid counts both, so the money received is the difference.
+const outstandingOn = (row) => Math.max(+(Number(row.amount_due) - Number(row.amount_paid || 0)).toFixed(2), 0);
+const settledOn = (row) => Number(row.settled_amount || 0);
+const SETTLEABLE_STATUSES = ['active', 'paused', 'defaulted'];
 
 // A schedule can be re-priced mid-term: an admin sets a remaining balance and it
 // re-spreads across the open weeks, which leaves the agreement's headline weekly
@@ -59,6 +66,14 @@ export default function AdminAgreementDetail() {
   const [newTotalWeeks, setNewTotalWeeks] = useState('');
   const [showCancel, setShowCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
+  const { user } = useAuth();
+  const isSuperadmin = user?.role === 'superadmin';
+  const [selectedWeeks, setSelectedWeeks] = useState([]);
+  const [showSettle, setShowSettle] = useState(false);
+  const [settleReason, setSettleReason] = useState('');
+  const [settleAmount, setSettleAmount] = useState('');
+  const [undoTarget, setUndoTarget] = useState(null);
+  const [undoReason, setUndoReason] = useState('');
 
   const load = () => api.get(`/agreements/${id}`).then((response) => {
     setData(response.data);
@@ -68,7 +83,7 @@ export default function AdminAgreementDetail() {
   useEffect(() => { load(); }, [id]);
   if (!data) return <Loading />;
 
-  const { agreement, schedule, payments, summary, application_documents: applicationDocuments = [] } = data;
+  const { agreement, schedule, payments, summary, settlements = [], application_documents: applicationDocuments = [] } = data;
   const isDiscontinued = agreement.status === 'discontinued';
   const totalReceived = payments.filter(p => p.status === 'success').reduce((sum, p) => sum + creditedAmount(p), 0);
   const remaining = Math.max(0, +(agreement.total_amount - totalReceived).toFixed(2));
@@ -96,6 +111,52 @@ export default function AdminAgreementDetail() {
       load();
     } catch (error) {
       toast.error(error.response?.data?.error || 'Could not cancel the agreement');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  // Weeks that can be settled: already due, something still owing, not waived.
+  const today = new Date().toISOString().slice(0, 10);
+  const canSettle = isSuperadmin && SETTLEABLE_STATUSES.includes(agreement.status);
+  const settleable = (row) => canSettle && row.status !== 'waived' && String(row.due_date).slice(0, 10) <= today && outstandingOn(row) > 0;
+  const settleableWeeks = schedule.filter(settleable);
+  const chosenRows = schedule.filter((row) => selectedWeeks.includes(row.week_number) && settleable(row));
+  const singleChosen = chosenRows.length === 1 ? chosenRows[0] : null;
+  const amountFor = (row) => (singleChosen && settleAmount !== '' ? Number(settleAmount) : outstandingOn(row));
+  const settleTotal = +chosenRows.reduce((sum, row) => sum + amountFor(row), 0).toFixed(2);
+  const toggleWeek = (week) => setSelectedWeeks((current) => (current.includes(week) ? current.filter((w) => w !== week) : [...current, week]));
+  const closeSettle = () => { setShowSettle(false); setSettleReason(''); setSettleAmount(''); };
+
+  const settleChosen = async () => {
+    if (settleReason.trim().length < 3) return toast.error('Say why these weeks are being cleared');
+    if (singleChosen && settleAmount !== '' && !(Number(settleAmount) > 0)) return toast.error('Enter an amount above zero');
+    try {
+      setBusyAction('settle');
+      const weeks = chosenRows.map((row) => ({ week_number: row.week_number, ...(singleChosen && settleAmount !== '' ? { amount: Number(settleAmount) } : {}) }));
+      const { data: result } = await api.post(`/agreements/${id}/settlements`, { weeks, reason: settleReason.trim() });
+      toast.success(`${result.settlements.length} week${result.settlements.length === 1 ? '' : 's'} settled · ${fmt(result.total)}`);
+      closeSettle();
+      setSelectedWeeks([]);
+      load();
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not settle these weeks');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const undoSettlement = async () => {
+    if (undoReason.trim().length < 3) return toast.error('Say why this is being undone');
+    try {
+      setBusyAction('undo');
+      await api.delete(`/agreements/${id}/settlements/${undoTarget.id}`, { data: { reason: undoReason.trim() } });
+      toast.success('Settlement undone');
+      setUndoTarget(null);
+      setUndoReason('');
+      load();
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not undo the settlement');
     } finally {
       setBusyAction('');
     }
@@ -315,21 +376,66 @@ export default function AdminAgreementDetail() {
         <div className="card">
           <h3 className="mb-3">Payment schedule</h3>
           <ScheduleSummary schedule={schedule} agreement={agreement} />
+          {Number(summary.settled_total) > 0 && (
+            <div className="muted text-sm mb-3" style={{ lineHeight: 1.45 }}>
+              {fmt(summary.settled_total)} of this schedule has been settled by an administrator rather than paid. The outstanding balance
+              still includes it, and no week is left to collect it.
+            </div>
+          )}
+          {canSettle && settleableWeeks.length > 0 && (
+            <div className="row mb-3" style={{ alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn btn-sm btn-secondary" onClick={() => setSelectedWeeks(settleableWeeks.map((row) => row.week_number))}>
+                Select all {settleableWeeks.length} overdue
+              </button>
+              {selectedWeeks.length > 0 && <button className="btn btn-sm btn-secondary" onClick={() => setSelectedWeeks([])}>Clear</button>}
+              <button className="btn btn-sm" disabled={!chosenRows.length} onClick={() => { setSettleAmount(''); setShowSettle(true); }}>
+                Settle selected{chosenRows.length ? ` (${chosenRows.length})` : ''}
+              </button>
+            </div>
+          )}
           <div style={{ maxHeight: 420, overflowY: 'auto' }}>
             <table className="table">
-              <thead><tr><th>#</th><th>Due</th><th>Paid</th><th>Status</th></tr></thead>
+              <thead><tr>{canSettle && <th></th>}<th>#</th><th>Due</th><th>Paid</th><th>Status</th></tr></thead>
               <tbody>
                 {schedule.map((row) => (
                   <tr key={row.id}>
+                    {canSettle && (
+                      <td>{settleable(row) && <input type="checkbox" checked={selectedWeeks.includes(row.week_number)} onChange={() => toggleWeek(row.week_number)} aria-label={`Select week ${row.week_number}`} />}</td>
+                    )}
                     <td>{row.week_number}</td>
                     <td>{fmtDate(row.due_date)}</td>
-                    <td>{fmt(row.amount_paid)} / {fmt(row.amount_due)}</td>
-                    <td><Badge status={row.status} /></td>
+                    <td>
+                      {fmt(Number(row.amount_paid) - settledOn(row))} / {fmt(row.amount_due)}
+                      {settledOn(row) > 0 && <div className="text-xs muted">+ {fmt(settledOn(row))} settled</div>}
+                    </td>
+                    <td>{row.status === 'paid' && settledOn(row) > 0 ? <Badge status="paid">settled</Badge> : <Badge status={row.status} />}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {settlements.length > 0 && (
+            <div className="mt-3">
+              <h4 className="mb-2" style={{ fontSize: 14 }}>Settlements</h4>
+              <table className="table">
+                <thead><tr><th>When</th><th>Week</th><th>Amount</th><th>Reason</th><th></th></tr></thead>
+                <tbody>
+                  {settlements.map((s) => (
+                    <tr key={s.id} style={s.reversed_at ? { opacity: 0.55 } : undefined}>
+                      <td className="text-xs">{fmtDateTime(s.created_at)}<div className="muted">{s.created_by_name || '—'}</div></td>
+                      <td>{s.week_number}</td>
+                      <td>{fmt(s.amount)}</td>
+                      <td className="text-xs">
+                        {s.reason}
+                        {s.reversed_at && <div className="muted">Undone {fmtDateTime(s.reversed_at)} by {s.reversed_by_name || '—'}{s.reversal_reason ? `: ${s.reversal_reason}` : ''}</div>}
+                      </td>
+                      <td>{isSuperadmin && !s.reversed_at && <button className="btn btn-sm btn-secondary" onClick={() => { setUndoTarget(s); setUndoReason(''); }}>Undo</button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
         <div className="card">
           <h3 className="mb-3">Payment history</h3>
@@ -448,6 +554,56 @@ export default function AdminAgreementDetail() {
               {busyAction === 'cancel' ? 'Cancelling…' : 'Cancel agreement'}
             </button>
             <button className="btn btn-secondary" onClick={() => { setShowCancel(false); setCancelReason(''); }}>Keep it</button>
+          </div>
+        </Modal>
+      )}
+
+      {showSettle && (
+        <Modal title="Settle overdue weeks" onClose={closeSettle}>
+          <p className="muted text-sm mb-3" style={{ lineHeight: 1.45 }}>
+            This clears the weeks below from arrears. It does <strong>not</strong> record a payment and does <strong>not</strong> change
+            the outstanding balance ({fmt(remaining)}), so no week will be left to collect the amount settled.
+          </p>
+          <table className="table mb-3">
+            <thead><tr><th>Week</th><th>Due</th><th>Outstanding</th><th>Settle</th></tr></thead>
+            <tbody>
+              {chosenRows.map((row) => (
+                <tr key={row.id}>
+                  <td>{row.week_number}</td>
+                  <td>{fmtDate(row.due_date)}</td>
+                  <td>{fmt(outstandingOn(row))}</td>
+                  <td>
+                    {singleChosen
+                      ? <input type="number" min="0.01" max={outstandingOn(row)} step="0.01" style={{ width: 110 }} value={settleAmount} placeholder={String(outstandingOn(row))} onChange={(e) => setSettleAmount(e.target.value)} />
+                      : fmt(outstandingOn(row))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="field">
+            <label className="label">Reason (kept with the settlement)</label>
+            <textarea rows={3} value={settleReason} onChange={(e) => setSettleReason(e.target.value)} placeholder="e.g. Paid every two weeks — received and already counted in the balance" autoFocus />
+          </div>
+          <div className="row">
+            <button className="btn" onClick={settleChosen} disabled={busyAction === 'settle' || settleTotal <= 0}>{busyAction === 'settle' ? 'Settling…' : `Settle ${fmt(settleTotal)}`}</button>
+            <button className="btn btn-secondary" onClick={closeSettle}>Cancel</button>
+          </div>
+        </Modal>
+      )}
+
+      {undoTarget && (
+        <Modal title="Undo settlement" onClose={() => { setUndoTarget(null); setUndoReason(''); }}>
+          <p className="muted text-sm mb-3">
+            Week {undoTarget.week_number} goes back to owing {fmt(undoTarget.amount)} and shows as overdue again if it has fallen due.
+          </p>
+          <div className="field">
+            <label className="label">Reason</label>
+            <textarea rows={2} value={undoReason} onChange={(e) => setUndoReason(e.target.value)} autoFocus />
+          </div>
+          <div className="row">
+            <button className="btn" onClick={undoSettlement} disabled={busyAction === 'undo'}>{busyAction === 'undo' ? 'Undoing…' : 'Undo settlement'}</button>
+            <button className="btn btn-secondary" onClick={() => { setUndoTarget(null); setUndoReason(''); }}>Cancel</button>
           </div>
         </Modal>
       )}

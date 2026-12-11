@@ -2,42 +2,49 @@ import { createContext, useContext, useState, useEffect } from 'react';
 import api from './api';
 import { trackAnalyticsEvent } from './analytics';
 import { clearCache } from './offlineCache';
+import { local, session, parseJson } from './safeStorage';
 
 const AuthCtx = createContext();
 export const useAuth = () => useContext(AuthCtx);
 
 export function AuthProvider({ children }) {
+  // An impersonation record, once present, wins outright — it is not a value
+  // to fall back from. Reading it as "use the real user if this one does not
+  // parse" would put the operator's own identity on screen under a session
+  // that still carries someone else's token.
   const [user, setUser] = useState(() => {
-    try {
-      const imp = sessionStorage.getItem('of_imp_user');
-      if (imp) return JSON.parse(imp);
-      return JSON.parse(localStorage.getItem('of_user'));
-    } catch { return null; }
+    const impersonated = session.get('of_imp_user');
+    if (impersonated) return parseJson(impersonated);
+    return parseJson(local.get('of_user'));
   });
+  // These two run while the provider renders, and this provider wraps the
+  // router. Read straight off localStorage they threw in any browser that
+  // refuses site data, which did not sign the person out — it took the whole
+  // app down to a white screen before a single route mounted.
   const [loading, setLoading] = useState(
-    !!(sessionStorage.getItem('of_imp_token') || localStorage.getItem('of_token'))
+    !!(session.get('of_imp_token') || local.get('of_token'))
   );
-  const isImpersonating = !!sessionStorage.getItem('of_imp_token');
+  const isImpersonating = !!session.get('of_imp_token');
 
   useEffect(() => {
-    const impToken = sessionStorage.getItem('of_imp_token');
+    const impToken = session.get('of_imp_token');
     if (impToken && !user) {
       setLoading(true);
       api.get('/auth/me').then(r => {
         setUser(r.data.user);
-        sessionStorage.setItem('of_imp_user', JSON.stringify(r.data.user));
+        session.set('of_imp_user', JSON.stringify(r.data.user));
       }).catch(() => {
-        sessionStorage.removeItem('of_imp_token');
-        sessionStorage.removeItem('of_imp_user');
+        session.remove('of_imp_token');
+        session.remove('of_imp_user');
       }).finally(() => setLoading(false));
-    } else if (localStorage.getItem('of_token') && !user) {
+    } else if (local.get('of_token') && !user) {
       setLoading(true);
       api.get('/auth/me').then(r => {
         setUser(r.data.user);
-        localStorage.setItem('of_user', JSON.stringify(r.data.user));
+        local.set('of_user', JSON.stringify(r.data.user));
       }).catch(() => {
-        localStorage.removeItem('of_token');
-        localStorage.removeItem('of_user');
+        local.remove('of_token');
+        local.remove('of_user');
       }).finally(() => setLoading(false));
     } else {
       setLoading(false);

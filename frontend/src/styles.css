@@ -442,6 +442,12 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
   position: fixed; inset: 0; z-index: 120; display: flex; align-items: flex-end; justify-content: center;
   padding: 18px; background: rgba(0,0,0,0.5); backdrop-filter: blur(6px);
 }
+/* A sheet rises from the bottom of a phone, where the thumb is. On a desktop
+   there is no thumb and no bottom edge worth hugging, so it sits in the middle
+   like the dialog it is. */
+@media (min-width: 720px) {
+  .install-prompt-overlay { align-items: center; }
+}
 .install-prompt-card {
   position: relative; width: min(100%, 420px); display: grid; gap: 14px;
   background: linear-gradient(180deg, rgba(22,26,34,0.98), rgba(13,15,20,0.98));

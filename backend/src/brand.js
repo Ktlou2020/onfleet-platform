@@ -89,7 +89,22 @@ const BRANDS = {
     // The logo route is left alone for OnFleet, so this is the file the
     // frontend already ships and already asks for.
     logo: '/logo.png',
+    // The picture a link to this brand unfurls with, in a chat or a timeline.
+    // The wordmark is the right thing here: it is wide, it is read once, and
+    // it is never cropped to a circle. That is exactly what makes it the wrong
+    // thing for `appIcons` below.
     icon: '/logo.png',
+    // What the brand installs as, built by frontend/scripts/make-icons.sh.
+    // Separate from `icon` because a home-screen icon is a different object
+    // from a share picture: square, legible at 192px, and on Android cropped
+    // to whatever shape the launcher likes. `maskable512` bleeds to every edge
+    // so that crop has something to take; `any512` keeps the corners we drew.
+    appIcons: {
+      any192: '/icon-192.png',
+      any512: '/icon-512.png',
+      maskable512: '/icon-maskable-512.png',
+      appleTouch: '/apple-touch-icon.png',
+    },
     title: 'OnFleet Africa — Rent to Own. Ride. Earn. Own.',
     description: 'OnFleet Africa — Rent-to-own delivery bikes for South African riders. No deposit. Free monthly servicing. Own in 18 months.',
     fleetTitle: 'OnFleet Africa Fleet Owner Platform — Launch and manage your fleet',
@@ -133,8 +148,15 @@ const BRANDS = {
     // copies into dist, so no Dockerfile or build change is involved.
     logo: '/brand/pillion-logo.png',
     icon: '/brand/pillion-icon-512.png',
-    icon192: '/brand/pillion-icon-192.png',
-    icon180: '/brand/pillion-icon-180.png',
+    appIcons: {
+      any192: '/brand/pillion-icon-192.png',
+      any512: '/brand/pillion-icon-512.png',
+      // The drawn tile has rounded corners with nothing behind them, which a
+      // circular crop turns into four nicks out of the rim. This is the same
+      // tile with its own colour behind the corners.
+      maskable512: '/brand/pillion-icon-maskable-512.png',
+      appleTouch: '/brand/pillion-icon-180.png',
+    },
     title: 'Pillion — Fleet management for two-wheeler operators',
     description: 'Where every bike is, what every rider owes, and what the workshop did to it. Tracking, agreements and the workshop in one system, built in South Africa.',
     fleetTitle: 'Pillion — Fleet management for two-wheeler operators',
@@ -168,9 +190,22 @@ function manifestFor(b = brand) {
     display: 'standalone',
     background_color: '#000000',
     theme_color: b.themeColor,
+    // Declared the way the platforms actually read them.
+    //
+    // These used to be two entries, both pointing at the brand's one picture,
+    // both labelled "any maskable". For OnFleet that picture was the wordmark,
+    // a 500px-wide file announced as 192 and as 512 — neither size true, and
+    // the mark itself a thin strip in an otherwise empty square. Declaring it
+    // maskable then promised Android it could crop the thing to a circle,
+    // which left almost nothing.
+    //
+    // So: real files at the sizes they claim, and `maskable` kept apart from
+    // `any` rather than asserted of the same file. An icon that is only `any`
+    // is never cropped; one that is only `maskable` is never shown uncropped.
     icons: [
-      { src: b.icon192 || b.icon, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
-      { src: b.icon, sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+      { src: b.appIcons.any192, sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: b.appIcons.any512, sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: b.appIcons.maskable512, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
   };
 }
